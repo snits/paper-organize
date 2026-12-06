@@ -20,7 +20,7 @@ jobs:
     # python-version sets UV_PYTHON, which overrides .python-version so
     # every uv command below runs on the matrix interpreter.
     - name: Install uv with Python ${{ matrix.python-version }}
-      uses: astral-sh/setup-uv@v6
+      uses: astral-sh/setup-uv@v7
       with:
         version: "latest"
         python-version: ${{ matrix.python-version }}
@@ -47,7 +47,7 @@ jobs:
     
     - name: Upload coverage to Codecov
       continue-on-error: true
-      uses: codecov/codecov-action@v3
+      uses: codecov/codecov-action@v5
       with:
         file: ./coverage.xml
         fail_ci_if_error: false
@@ -63,7 +63,7 @@ jobs:
         python-version: "3.11"
     
     - name: Install uv
-      uses: astral-sh/setup-uv@v6
+      uses: astral-sh/setup-uv@v7
     
     - name: Install dependencies
       run: uv sync --extra dev
@@ -85,7 +85,7 @@ jobs:
         python-version: "3.11"
     
     - name: Install uv
-      uses: astral-sh/setup-uv@v6
+      uses: astral-sh/setup-uv@v7
     
     - name: Install package
       run: |
