@@ -56,6 +56,14 @@ class HTTPError(NetworkError):
         return f"HTTP error: {self.message}"
 
 
+class FetchRefusedError(PaperDLError):
+    """The remote server will not fetch or open what was asked for.
+
+    The message says why in terms the caller can act on, such as the host
+    to add to the allowed sources.
+    """
+
+
 class FileSystemError(PaperDLError):
     """File system operation errors."""
 
