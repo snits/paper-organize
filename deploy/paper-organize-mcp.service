@@ -1,0 +1,21 @@
+[Unit]
+Description=paper-organize remote MCP server (fetch_paper, read_paper)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/paper-organize/remote.env
+Environment=PAPER_MCP_DIR=@PAPER_MCP_DIR@
+ExecStart=%h/.local/bin/paper-organize-mcp
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=@PAPER_MCP_DIR@
+PrivateTmp=yes
+MemoryMax=1G
+
+[Install]
+WantedBy=default.target

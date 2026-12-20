@@ -1,0 +1,13 @@
+# Allowed sources for paper-organize-mcp. Copy to ~/.config/paper-organize/mcp.toml.
+# The server reads this file at start: restart it after a change.
+# A host must match exactly, and every redirect must land on a listed host too.
+# With no file, or no [[source]] entries, every fetch is refused.
+
+[[source]]
+host = "arxiv.org"
+kind = "arxiv"          # id from the /abs/ or /pdf/ link, name from the arXiv API
+
+[[source]]
+host = "assets.claude.com"
+kind = "generic"        # name from the PDF itself, the name argument or the link
+author = "Anthropic"    # used when the PDF names no author
