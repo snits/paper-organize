@@ -72,6 +72,14 @@ Check from any machine that requests without the token are refused. Each line sh
 
 The token-in-query line puts the real token on that one command line, to prove the server ignores it there.
 
+Then check that the client range cannot be forged. The server reads the client address from the rightmost `X-Forwarded-For` entry, which is safe only if Funnel adds or replaces that entry itself; this is untested here. From a machine outside `160.79.104.0/21`, send the real token with a forged header:
+
+    curl -s -o /dev/null -w '%{http_code}\n' -X POST \
+      -H "Authorization: Bearer $(sed -n 's/^PAPER_MCP_REMOTE_TOKEN=//p' ~/.config/paper-organize/remote.env)" \
+      -H 'X-Forwarded-For: 160.79.104.1' "$url"
+
+It should print `403`. Any other code means Funnel passed the forged entry through, and only the token protects the server.
+
 ## Connect
 
 Copy the token in your own terminal, so it never enters a Claude session:
