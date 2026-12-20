@@ -4,6 +4,7 @@
 
 import asyncio
 import json
+import logging
 import threading
 import time
 from collections.abc import Iterator
@@ -124,8 +125,8 @@ class TestOverHttp:
         text = "\n".join(texts(result)[1] for result in results)
         assert all(text.count(f"--- page {n} ---") == 1 for n in range(1, 46))
 
-    def test_refusal_message_reaches_the_caller(
-        self, served: tuple[str, FakeFetcher]
+    def test_refusal_reaches_the_caller_and_the_log(
+        self, served: tuple[str, FakeFetcher], caplog: pytest.LogCaptureFixture
     ) -> None:
         url, _ = served
 
@@ -134,11 +135,13 @@ class TestOverHttp:
                 "fetch_paper", {"url": "https://evil.example/x.pdf"}
             )
 
-        result = asyncio.run(session(url, fetch_unlisted))
+        with caplog.at_level(logging.INFO, logger="paperorganize"):
+            result = asyncio.run(session(url, fetch_unlisted))
 
         assert result.is_error
         assert "evil.example" in texts(result)[0]
         assert "mcp.toml" in texts(result)[0]
+        assert "refused fetch_paper https://evil.example/x.pdf" in caplog.text
 
 
 def raw_post(url: str, headers: dict[str, str], query: str = "") -> int:

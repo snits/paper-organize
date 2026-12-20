@@ -82,10 +82,15 @@ def build_server(connector: PaperConnector) -> MCPServer:
 
 
 def _refusals_as_tool_errors(action: Any, *args: Any) -> dict[str, Any]:
-    """Report a refusal's message to Claude; other errors stay opaque."""
+    """Report a refusal's message to Claude and the log; other errors stay opaque.
+
+    The guard logs its own fetches; this also logs refusals that happen
+    before a fetch starts, such as an unlisted host or the hourly limit.
+    """
     try:
         result: dict[str, Any] = action(*args)
     except FetchRefusedError as refusal:
+        logger.info("refused %s %s: %s", action.__name__, args[0], refusal.message)
         raise ToolError(refusal.message) from refusal
     return result
 
