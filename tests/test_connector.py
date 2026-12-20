@@ -6,6 +6,7 @@ import datetime
 import hashlib
 import json
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,7 @@ from paperorganize.connector import (
 from paperorganize.exceptions import FetchRefusedError
 from paperorganize.fetch_guard import FetchedFile
 from paperorganize.models import PaperMetadata
-from paperorganize.paper_shelf import PaperShelf
+from paperorganize.paper_shelf import PaperRecord, PaperShelf
 from paperorganize.sources import AllowedSources, Source
 
 from .pdf_builder import build_pdf
@@ -93,7 +94,54 @@ def pdf_files(tmp_path: Path) -> list[str]:
     return sorted(path.name for path in (tmp_path / "from-claude").glob("*.pdf"))
 
 
+def incoming_files(tmp_path: Path) -> list[str]:
+    incoming = tmp_path / "from-claude" / ".incoming"
+    return sorted(path.name for path in incoming.glob("*")) if incoming.exists() else []
+
+
 class TestArxivNaming:
+    def test_stalled_arxiv_lookup_falls_back_to_pdf_metadata(
+        self, tmp_path: Path
+    ) -> None:
+        fetcher = FakeFetcher()
+        fetcher.bodies.append(
+            build_pdf(["Attention text"], title="Attention Is All You Need")
+        )
+        stalled = threading.Event()
+
+        def hanging_arxiv(arxiv_id: str) -> dict[str, Any] | None:
+            stalled.wait(10)
+            return ATTENTION
+
+        connector = make_connector(
+            tmp_path, fetcher, hanging_arxiv, metadata_seconds=0.2
+        )
+        started = time.monotonic()
+        try:
+            result = connector.fetch_paper("https://arxiv.org/abs/1706.03762")
+        finally:
+            stalled.set()
+
+        assert time.monotonic() - started < 5
+        assert result["title"] == "Attention Is All You Need"
+        assert result["arxiv_id"] == "1706.03762"
+
+    def test_failing_arxiv_lookup_falls_back_to_pdf_metadata(
+        self, tmp_path: Path
+    ) -> None:
+        fetcher = FakeFetcher()
+        fetcher.bodies.append(build_pdf(["Text"], title="From The PDF"))
+
+        def broken_arxiv(arxiv_id: str) -> dict[str, Any] | None:
+            message = "export.arxiv.org said 503"
+            raise RuntimeError(message)
+
+        result = make_connector(tmp_path, fetcher, broken_arxiv).fetch_paper(
+            "https://arxiv.org/abs/1706.03762"
+        )
+
+        assert result["title"] == "From The PDF"
+
     def test_abs_url_fetches_pdf_by_id_and_names_from_api(self, tmp_path: Path) -> None:
         fetcher = FakeFetcher()
         fetcher.bodies.append(build_pdf(["Attention text"]))
@@ -302,17 +350,67 @@ class TestFiles:
         assert entry["source_url"] == "https://papers.example/i.pdf"
         assert entry["fetched_at"].startswith("20")
 
-    def test_failed_fetch_leaves_nothing_behind(self, tmp_path: Path) -> None:
-        class RefusingFetcher(FakeFetcher):
-            def fetch(self, url: str, destination: Path) -> FetchedFile:
-                message = "not a PDF"
-                raise FetchRefusedError(message)
+    def test_failure_after_download_leaves_nothing_behind(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fetcher = FakeFetcher()
+        fetcher.bodies.append(build_pdf(["Body"], title="Doomed"))
 
-        with pytest.raises(FetchRefusedError):
-            make_connector(tmp_path, RefusingFetcher()).fetch_paper(
+        def full_disk(self: PaperShelf, part: Path, filename: str) -> str:
+            message = "No space left on device"
+            raise OSError(message)
+
+        monkeypatch.setattr(PaperShelf, "place", full_disk)
+
+        with pytest.raises(OSError, match="No space"):
+            make_connector(tmp_path, fetcher).fetch_paper(
                 "https://papers.example/x.pdf"
             )
+        assert fetcher.urls, "the download happened before the failure"
+        assert incoming_files(tmp_path) == []
         assert pdf_files(tmp_path) == []
+
+    def test_unreadable_pdf_is_refused_and_leaves_nothing(self, tmp_path: Path) -> None:
+        fetcher = FakeFetcher()
+        fetcher.bodies.append(b"%PDF-1.4\nthis is not really a PDF\n")
+
+        with pytest.raises(FetchRefusedError, match="not a readable PDF"):
+            make_connector(tmp_path, fetcher).fetch_paper(
+                "https://papers.example/broken.pdf"
+            )
+        assert pdf_files(tmp_path) == []
+        assert incoming_files(tmp_path) == []
+        assert not (tmp_path / "from-claude" / "index.json").exists()
+
+    def test_failed_index_write_leaves_no_unindexed_paper(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fetcher = FakeFetcher()
+        fetcher.bodies.append(build_pdf(["Body"], title="Unindexed"))
+
+        def failing_record(self: PaperShelf, record: PaperRecord) -> None:
+            message = "index write failed"
+            raise OSError(message)
+
+        monkeypatch.setattr(PaperShelf, "record", failing_record)
+
+        with pytest.raises(OSError, match="index write failed"):
+            make_connector(tmp_path, fetcher).fetch_paper(
+                "https://papers.example/u.pdf"
+            )
+        assert pdf_files(tmp_path) == []
+        assert incoming_files(tmp_path) == []
+
+    def test_downloads_left_by_a_killed_server_are_swept_at_start(
+        self, tmp_path: Path
+    ) -> None:
+        incoming = tmp_path / "from-claude" / ".incoming"
+        incoming.mkdir(parents=True)
+        (incoming / "0123abcd.part").write_bytes(b"%PDF-half a download")
+
+        make_connector(tmp_path, FakeFetcher())
+
+        assert incoming_files(tmp_path) == []
 
     def test_unlisted_host_is_refused_before_fetching(self, tmp_path: Path) -> None:
         fetcher = FakeFetcher()
@@ -450,13 +548,42 @@ class TestReadOnlyIndexedNames:
             connector.read_paper("private.pdf")
 
     @pytest.mark.parametrize(
-        "name", ["../secret.pdf", "/etc/passwd", "sub/dir.pdf", "..", "index.json"]
+        "name", ["../secret.pdf", "/etc/passwd", "sub/dir.pdf", "index.json"]
     )
-    def test_path_like_names_are_refused(self, tmp_path: Path, name: str) -> None:
+    def test_path_like_names_are_refused_even_if_indexed(
+        self, tmp_path: Path, name: str
+    ) -> None:
         connector = make_connector(tmp_path, FakeFetcher())
+        shelf = PaperShelf(tmp_path / "from-claude")
+        (tmp_path / "secret.pdf").write_bytes(build_pdf(["secret"]))
+        (tmp_path / "from-claude" / "sub").mkdir()
+        (tmp_path / "from-claude" / "sub" / "dir.pdf").write_bytes(build_pdf(["x"]))
+        # A hand-edited or corrupted index must not turn into a path.
+        shelf.record(
+            PaperRecord(
+                name=name,
+                sha256="0" * 64,
+                source_url="https://papers.example/p.pdf",
+                final_url="https://papers.example/p.pdf",
+                fetched_at="2026-12-20T00:00:00+00:00",
+                bytes=1,
+                page_count=1,
+                text_layer="ok",
+            )
+        )
+        target = (
+            Path(name) if Path(name).is_absolute() else tmp_path / "from-claude" / name
+        )
+        assert target.is_file(), "the name must point at a real file"
 
         with pytest.raises(FetchRefusedError):
             connector.read_paper(name)
+
+    def test_dot_dot_is_refused(self, tmp_path: Path) -> None:
+        connector = make_connector(tmp_path, FakeFetcher())
+
+        with pytest.raises(FetchRefusedError):
+            connector.read_paper("..")
 
 
 class TestLoad:

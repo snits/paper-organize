@@ -67,6 +67,15 @@ class PaperShelf:
         self._incoming = directory / INCOMING_NAME
         self._index_path = directory / INDEX_NAME
 
+    def clear_incoming(self) -> None:
+        """Remove downloads a stopped server left half-written.
+
+        Call only while no fetch can be running: at start-up.
+        """
+        if self._incoming.is_dir():
+            for leftover in self._incoming.glob("*.part"):
+                leftover.unlink(missing_ok=True)
+
     def new_incoming_path(self) -> Path:
         """A fresh path in .incoming for a download in progress."""
         self._incoming.mkdir(parents=True, exist_ok=True)

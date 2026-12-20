@@ -33,6 +33,10 @@ logger = logging.getLogger(__name__)
 MAX_TEXT_CHARS = 60_000
 DEFAULT_FETCHES_PER_HOUR = 30
 HOUR_SECONDS = 3600.0
+# The arxiv library sets no network timeout, so the lookup runs in a thread
+# that is abandoned after this long. ArxivClient waits up to 3 s between
+# requests, and 10 s is the request timeout the CrossRef client already uses.
+METADATA_LOOKUP_SECONDS = 15.0
 
 ArxivLookup = Callable[[str], dict[str, Any] | None]
 MetadataExtractor = Callable[[str], PaperMetadata]
@@ -56,6 +60,7 @@ class PaperConnector:
         today: Callable[[], datetime.date] | None = None,
         fetches_per_hour: int = DEFAULT_FETCHES_PER_HOUR,
         clock: Callable[[], float] = time.monotonic,
+        metadata_seconds: float = METADATA_LOOKUP_SECONDS,
     ) -> None:
         self._sources = sources
         self._fetcher = fetcher
@@ -67,9 +72,11 @@ class PaperConnector:
         )
         self._fetches_per_hour = fetches_per_hour
         self._clock = clock
+        self._metadata_seconds = metadata_seconds
         self._recent_fetches: deque[float] = deque()
         self._fetching = threading.Lock()
         shelf.directory.mkdir(parents=True, exist_ok=True)
+        shelf.clear_incoming()
 
     def fetch_paper(self, url: str, name: str | None = None) -> dict[str, Any]:
         """Fetch, name and index a paper; return its metadata and first pages."""
@@ -152,13 +159,13 @@ class PaperConnector:
             if existing is not None:
                 part.unlink()
                 return existing, True
+            page_count, text_layer = _readable_summary(part, fetched.final_url)
             metadata = self._metadata(fetched, source, arxiv_id, name)
             filename = self._filename(metadata, fetched)
             saved_name = self._shelf.place(part, filename)
         except BaseException:
             part.unlink(missing_ok=True)
             raise
-        page_count, text_layer = page_summary(self._shelf.directory / saved_name)
         record = PaperRecord(
             name=saved_name,
             sha256=fetched.sha256,
@@ -176,7 +183,12 @@ class PaperConnector:
             arxiv_id=metadata.arxiv_id,
             doi=metadata.doi,
         )
-        self._shelf.record(record)
+        try:
+            self._shelf.record(record)
+        except BaseException:
+            # Unindexed, the paper could never be read or deduped.
+            (self._shelf.directory / saved_name).unlink(missing_ok=True)
+            raise
         logger.info("saved %s sha256=%s from %s", saved_name, fetched.sha256, url)
         return record, False
 
@@ -188,7 +200,7 @@ class PaperConnector:
         name: str | None,
     ) -> PaperMetadata:
         if arxiv_id is not None:
-            found = self._arxiv_metadata(arxiv_id)
+            found = self._lookup_arxiv(arxiv_id)
             if found and found.get("title"):
                 return PaperMetadata(
                     title=found["title"],
@@ -209,6 +221,28 @@ class PaperConnector:
             metadata.year = self._today().year
         return metadata
 
+    def _lookup_arxiv(self, arxiv_id: str) -> dict[str, Any] | None:
+        """The arXiv API's metadata, or None if it fails or takes too long."""
+        found: list[dict[str, Any] | None] = []
+
+        def lookup() -> None:
+            try:
+                found.append(self._arxiv_metadata(arxiv_id))
+            except Exception:
+                logger.warning("arXiv lookup failed for %s", arxiv_id, exc_info=True)
+
+        worker = threading.Thread(target=lookup, name="arxiv-lookup", daemon=True)
+        worker.start()
+        worker.join(self._metadata_seconds)
+        if worker.is_alive():
+            logger.warning(
+                "arXiv lookup for %s took longer than %.0f s; using PDF metadata",
+                arxiv_id,
+                self._metadata_seconds,
+            )
+            return None
+        return found[0] if found else None
+
     def _pdf_metadata(self, path: Path) -> PaperMetadata:
         try:
             return self._extract_metadata(str(path))
@@ -221,6 +255,15 @@ class PaperConnector:
         fallback = f"paper_{fetched.sha256[:12]}.pdf"
         filename = generate_filename(metadata, fallback)
         return filename if SAFE_NAME.match(filename) else fallback
+
+
+def _readable_summary(path: Path, url: str) -> tuple[int, str]:
+    """page_summary, refusing a file pdfplumber cannot open."""
+    try:
+        return page_summary(path)
+    except Exception as error:
+        message = f"{url} is not a readable PDF"
+        raise FetchRefusedError(message) from error
 
 
 def _download_title(fetched: FetchedFile) -> str | None:
