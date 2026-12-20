@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: MIT
 
 import socket
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -66,6 +67,9 @@ class TestPublicAddress:
             "::ffff:127.0.0.1",  # IPv4-mapped loopback
             "::ffff:10.0.0.1",
             "64:ff9b::7f00:1",  # NAT64 wrapping 127.0.0.1
+            "::7f00:1",  # IPv4-compatible 127.0.0.1, which is_global calls global
+            "::a00:1",  # IPv4-compatible 10.0.0.1
+            "fec0::1",  # deprecated site-local, which is_global calls global
             "0.0.0.0",
         ],
     )
@@ -248,6 +252,51 @@ class TestContent:
             )
         assert list(incoming.iterdir()) == []
         assert len(sent) < 10_000
+
+    def test_redirect_body_is_not_read(
+        self, httpserver: HTTPServer, incoming: Path
+    ) -> None:
+        sent: list[int] = []
+
+        def endless() -> Iterator[bytes]:
+            for _ in range(10_000):
+                sent.append(1)
+                yield b"x" * 1024
+
+        httpserver.expect_request("/start").respond_with_response(
+            Response(endless(), status=302, headers={"Location": "/paper.pdf"})
+        )
+        httpserver.expect_request("/paper.pdf").respond_with_data(PDF_BYTES)
+
+        result = local_guard(httpserver).fetch(
+            local_url(httpserver, "/start"), incoming / "paper.part"
+        )
+
+        assert result.size == len(PDF_BYTES)
+        assert len(sent) < 10_000
+
+    def test_trickling_body_is_cut_off_at_the_deadline(
+        self, httpserver: HTTPServer, incoming: Path
+    ) -> None:
+        def trickle() -> Iterator[bytes]:
+            yield b"%PDF-1.4\n"
+            for _ in range(40):
+                time.sleep(0.2)
+                yield b"x"
+
+        # A declared length keeps the body unchunked, so a single read waits
+        # for all of it while each byte arrives well inside the read timeout.
+        httpserver.expect_request("/slow.pdf").respond_with_response(
+            Response(trickle(), headers={"Content-Length": str(9 + 40)})
+        )
+        started = time.monotonic()
+
+        with pytest.raises(FetchRefusedError, match="longer than"):
+            local_guard(httpserver, total_seconds=1.0).fetch(
+                local_url(httpserver, "/slow.pdf"), incoming / "paper.part"
+            )
+        assert time.monotonic() - started < 4
+        assert list(incoming.iterdir()) == []
 
     def test_never_overwrites_the_destination(
         self, httpserver: HTTPServer, incoming: Path

@@ -2,11 +2,12 @@
 # ABOUTME: Checks every redirect hop, resolved and connected addresses, size, time and %PDF- bytes
 # SPDX-License-Identifier: MIT
 
+import contextlib
 import hashlib
 import ipaddress
 import logging
 import socket
-import time
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from email.message import Message
@@ -28,8 +29,8 @@ logger = logging.getLogger(__name__)
 DEFAULT_MAX_BYTES = 50 * 1024 * 1024
 DEFAULT_PORTS = frozenset({80, 443})
 CONNECT_TIMEOUT_SECONDS = 10.0
-# Bounds a single stalled read; the whole fetch is bounded by TOTAL_SECONDS,
-# checked between reads, so a fetch can overrun it by at most one read.
+# Per recv only: a server sending a byte at a time never trips it, so a
+# watchdog shuts the sockets down when TOTAL_SECONDS runs out.
 READ_TIMEOUT_SECONDS = 30.0
 TOTAL_SECONDS = 120.0
 MAX_REDIRECTS = 5
@@ -37,7 +38,13 @@ CHUNK_BYTES = 64 * 1024
 PDF_MAGIC = b"%PDF-"
 REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 HTTP_OK = 200
-_NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
+# IPv6 forms that wrap an IPv4 address, whose IPv4 part decides.
+_WRAPPED_IPV4 = (
+    ipaddress.IPv6Network("64:ff9b::/96"),  # NAT64
+    ipaddress.IPv6Network("::/96"),  # IPv4-compatible, deprecated
+)
+# Deprecated site-local, which is_global still calls global.
+_SITE_LOCAL = ipaddress.IPv6Network("fec0::/10")
 
 AddressPolicy = Callable[[str], bool]
 Resolver = Callable[..., list[tuple[Any, ...]]]
@@ -46,16 +53,19 @@ Resolver = Callable[..., list[tuple[Any, ...]]]
 def is_public_address(address: str) -> bool:
     """Whether a connection to this address leaves the host and its private networks.
 
-    is_global alone is not enough: Python calls multicast global, and an
-    IPv4-mapped or NAT64 IPv6 address can wrap loopback or RFC 1918.
+    is_global alone is not enough: Python calls multicast and IPv6
+    site-local global, and IPv4-mapped, IPv4-compatible and NAT64 IPv6
+    addresses can wrap loopback or RFC 1918.
     """
     ip: ipaddress.IPv4Address | ipaddress.IPv6Address = ipaddress.ip_address(
         address.split("%", 1)[0]
     )
     if isinstance(ip, ipaddress.IPv6Address):
+        if ip in _SITE_LOCAL:
+            return False
         if ip.ipv4_mapped is not None:
             ip = ip.ipv4_mapped
-        elif ip in _NAT64:
+        elif any(ip in network for network in _WRAPPED_IPV4):
             ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
     return ip.is_global and not ip.is_multicast
 
@@ -76,12 +86,21 @@ class FetchedFile:
 
 @dataclass
 class _Attempt:
-    """What one fetch has done so far, for the log line."""
+    """What one fetch has done so far, for the log line and the watchdog."""
 
     url: str
     final_url: str = ""
     peers: list[str] = field(default_factory=list)
+    sockets: list[socket.socket] = field(default_factory=list)
+    expired: threading.Event = field(default_factory=threading.Event)
     size: int = 0
+
+    def expire(self) -> None:
+        """Out of time: unblock any read in progress by shutting its socket."""
+        self.expired.set()
+        for sock in list(self.sockets):
+            with contextlib.suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
 
 
 class FetchGuard:
@@ -111,19 +130,27 @@ class FetchGuard:
         destination then.
         """
         attempt = _Attempt(url)
+        watchdog = threading.Timer(self._total_seconds, attempt.expire)
+        watchdog.daemon = True
+        watchdog.start()
         try:
             result = self._fetch(url, destination, attempt)
-        except FetchRefusedError as refusal:
-            self._log(attempt, f"refused: {refusal.message}")
-            raise
         except Exception as error:
-            self._log(attempt, f"failed: {error}")
+            if attempt.expired.is_set():
+                refusal = FetchRefusedError(self._too_slow())
+                self._log(attempt, f"refused: {refusal.message}")
+                raise refusal from error
+            if isinstance(error, FetchRefusedError):
+                self._log(attempt, f"refused: {error.message}")
+            else:
+                self._log(attempt, f"failed: {error}")
             raise
+        finally:
+            watchdog.cancel()
         self._log(attempt, "ok")
         return result
 
     def _fetch(self, url: str, destination: Path, attempt: _Attempt) -> FetchedFile:
-        deadline = time.monotonic() + self._total_seconds
         source = self._check_url(url)
         pool = self._pool_manager(attempt)
         current = url
@@ -132,20 +159,19 @@ class FetchGuard:
                 if hop:
                     self._check_url(current)
                 attempt.final_url = current
-                response = self._request(pool, current, deadline)
+                response = self._request(pool, current)
                 if response.status in REDIRECT_STATUSES:
                     location = response.headers.get("Location")
-                    response.drain_conn()
-                    response.release_conn()
+                    # Close without reading: a redirect's body is never wanted
+                    # and may be endless.
+                    response.close()
                     if not location:
                         raise FetchRefusedError(
                             f"redirect from {current} has no Location"
                         )
                     current = urljoin(current, location)
                     continue
-                return self._save(
-                    response, destination, deadline, attempt, source, url, current
-                )
+                return self._save(response, destination, attempt, source, url, current)
             raise FetchRefusedError(f"more than {MAX_REDIRECTS} redirects from {url}")
         finally:
             pool.clear()
@@ -198,6 +224,7 @@ class FetchGuard:
                 sock.close()
                 raise
             attempt.peers.append(peer)
+            attempt.sockets.append(sock)
             return sock
 
         class CheckedHTTPConnection(HTTPConnection):
@@ -227,14 +254,7 @@ class FetchGuard:
         if not self._address_policy(address):
             raise FetchRefusedError(f"connected to {address}, not a public address")
 
-    def _request(
-        self, pool: PoolManager, url: str, deadline: float
-    ) -> BaseHTTPResponse:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise FetchRefusedError(
-                f"fetch took longer than {self._total_seconds:.0f} s"
-            )
+    def _request(self, pool: PoolManager, url: str) -> BaseHTTPResponse:
         try:
             return pool.request(
                 "GET",
@@ -248,8 +268,7 @@ class FetchGuard:
                 retries=False,
                 preload_content=False,
                 timeout=Timeout(
-                    connect=min(CONNECT_TIMEOUT_SECONDS, remaining),
-                    read=min(READ_TIMEOUT_SECONDS, remaining),
+                    connect=CONNECT_TIMEOUT_SECONDS, read=READ_TIMEOUT_SECONDS
                 ),
             )
         except Urllib3Error as error:
@@ -259,7 +278,6 @@ class FetchGuard:
         self,
         response: BaseHTTPResponse,
         destination: Path,
-        deadline: float,
         attempt: _Attempt,
         source: Source,
         source_url: str,
@@ -271,7 +289,7 @@ class FetchGuard:
             declared = response.headers.get("Content-Length")
             if declared and declared.isdigit() and int(declared) > self._max_bytes:
                 raise FetchRefusedError(self._too_large(final_url))
-            digest = self._stream_to(response, destination, deadline, attempt)
+            digest = self._stream_to(response, destination, attempt)
         finally:
             response.release_conn()
         return FetchedFile(
@@ -291,7 +309,6 @@ class FetchGuard:
         self,
         response: BaseHTTPResponse,
         destination: Path,
-        deadline: float,
         attempt: _Attempt,
     ) -> str:
         digest = hashlib.sha256()
@@ -300,10 +317,6 @@ class FetchGuard:
             with destination.open("xb") as output:
                 try:
                     for chunk in response.stream(CHUNK_BYTES, decode_content=False):
-                        if time.monotonic() > deadline:
-                            raise FetchRefusedError(
-                                f"fetch took longer than {self._total_seconds:.0f} s"
-                            )
                         attempt.size += len(chunk)
                         if attempt.size > self._max_bytes:
                             raise FetchRefusedError(self._too_large(attempt.final_url))
@@ -317,6 +330,9 @@ class FetchGuard:
                     raise FetchRefusedError(
                         f"download of {attempt.final_url} failed: {error}"
                     ) from error
+                # A shut-down socket can read as a clean end of a body that
+                # has no Content-Length, so a short file must not pass.
+                self._check_in_time(attempt)
                 _check_magic(head, attempt.final_url)
         except FileExistsError:
             raise
@@ -324,6 +340,13 @@ class FetchGuard:
             destination.unlink(missing_ok=True)
             raise
         return digest.hexdigest()
+
+    def _check_in_time(self, attempt: _Attempt) -> None:
+        if attempt.expired.is_set():
+            raise FetchRefusedError(self._too_slow())
+
+    def _too_slow(self) -> str:
+        return f"fetch took longer than {self._total_seconds:.0f} s"
 
     def _too_large(self, url: str) -> str:
         return f"{url} is larger than {self._max_bytes // (1024 * 1024)} MiB"
