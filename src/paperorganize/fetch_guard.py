@@ -215,6 +215,7 @@ class FetchGuard:
     def _pool_manager(self, attempt: _Attempt) -> PoolManager:
         """A pool whose connections refuse a non-public peer before sending a byte."""
         check = self._check_peer
+        too_slow = self._too_slow()
 
         def checked(sock: socket.socket) -> socket.socket:
             try:
@@ -224,7 +225,13 @@ class FetchGuard:
                 sock.close()
                 raise
             attempt.peers.append(peer)
+            # Record first, then look: expire() sets the flag before it walks
+            # the list, so a socket opened as time runs out is caught by one
+            # side or the other.
             attempt.sockets.append(sock)
+            if attempt.expired.is_set():
+                sock.close()
+                raise FetchRefusedError(too_slow)
             return sock
 
         class CheckedHTTPConnection(HTTPConnection):

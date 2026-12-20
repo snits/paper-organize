@@ -298,6 +298,32 @@ class TestContent:
         assert time.monotonic() - started < 4
         assert list(incoming.iterdir()) == []
 
+    def test_connection_opened_after_the_deadline_is_cut_off(
+        self, httpserver: HTTPServer, incoming: Path
+    ) -> None:
+        def trickle() -> Iterator[bytes]:
+            yield b"%PDF-1.4\n"
+            for _ in range(40):
+                time.sleep(0.2)
+                yield b"x"
+
+        def slow_resolve(host: str, port: int, **kwargs: Any) -> Any:
+            # The deadline passes while resolving, before any socket exists.
+            time.sleep(1.5)
+            return socket.getaddrinfo(host, port, **kwargs)
+
+        httpserver.expect_request("/slow.pdf").respond_with_response(
+            Response(trickle(), headers={"Content-Length": str(9 + 40)})
+        )
+        started = time.monotonic()
+
+        with pytest.raises(FetchRefusedError, match="longer than"):
+            local_guard(httpserver, total_seconds=1.0, resolve=slow_resolve).fetch(
+                local_url(httpserver, "/slow.pdf"), incoming / "paper.part"
+            )
+        assert time.monotonic() - started < 4
+        assert list(incoming.iterdir()) == []
+
     def test_never_overwrites_the_destination(
         self, httpserver: HTTPServer, incoming: Path
     ) -> None:
