@@ -20,6 +20,12 @@ INCOMING_NAME = ".incoming"
 # leave the directory or hide in it.
 SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\-]*\.pdf$")
 MAX_CLASH_SUFFIX = 1000
+# Gap between characters, as a share of their font size, above which they are
+# separate words. pdfplumber's default (3 points) runs most words together in
+# justified LaTeX; on arXiv 1706.03762 it left 514 run-together tokens of 18+
+# letters, and 0.15 left none, with no words split apart (the extra one-letter
+# tokens were maths variables).
+WORD_GAP_RATIO = 0.15
 
 
 @dataclass
@@ -152,7 +158,8 @@ def read_pages(path: Path, start_page: int, max_chars: int) -> PageText:
         end_page = start_page - 1
         for number in range(start_page, page_count + 1):
             piece = (
-                f"--- page {number} ---\n{pdf.pages[number - 1].extract_text() or ''}"
+                f"--- page {number} ---\n"
+                f"{pdf.pages[number - 1].extract_text(x_tolerance_ratio=WORD_GAP_RATIO) or ''}"
             )
             separator = 2 if parts else 0
             if used + separator + len(piece) > max_chars:

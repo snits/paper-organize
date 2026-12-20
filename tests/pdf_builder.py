@@ -7,12 +7,26 @@ def _escape(text: str) -> str:
     return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
+def _text_stream(text: str, word_gap: int | None) -> bytes:
+    if word_gap is None:
+        return f"BT /F1 12 Tf 72 720 Td ({_escape(text)}) Tj ET".encode()
+    # Words with no space characters between them, moved apart by a kerning
+    # gap in thousandths of the font size, as LaTeX sets justified text.
+    words = f" -{word_gap} ".join(f"({_escape(word)})" for word in text.split())
+    return f"BT /F1 10 Tf 72 720 Td [{words}] TJ ET".encode()
+
+
 def build_pdf(
-    pages: list[str], *, title: str | None = None, author: str | None = None
+    pages: list[str],
+    *,
+    title: str | None = None,
+    author: str | None = None,
+    word_gap: int | None = None,
 ) -> bytes:
     """Return a PDF with one line of Helvetica text per page.
 
-    An empty page string gives a page with no text layer.
+    An empty page string gives a page with no text layer. With word_gap,
+    words are separated by that kerning gap instead of space characters.
     """
     objects: list[bytes] = []
     page_count = len(pages)
@@ -32,9 +46,7 @@ def build_pdf(
                 f"/Contents {content_id} 0 R >>"
             ).encode()
         )
-        stream = (
-            f"BT /F1 12 Tf 72 720 Td ({_escape(text)}) Tj ET".encode() if text else b""
-        )
+        stream = _text_stream(text, word_gap) if text else b""
         objects.append(
             b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream"
         )

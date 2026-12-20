@@ -401,6 +401,17 @@ class TestText:
 
         assert len(part["text"]) <= MAX_TEXT_CHARS
 
+    def test_tightly_set_words_keep_their_spaces(self, tmp_path: Path) -> None:
+        sentence = "The first is a multi-head self-attention mechanism"
+        fetcher = FakeFetcher()
+        fetcher.bodies.append(build_pdf([sentence], word_gap=250))
+
+        result = make_connector(tmp_path, fetcher).fetch_paper(
+            "https://papers.example/tight.pdf"
+        )
+
+        assert sentence in result["text"]
+
     def test_scanned_paper_reports_empty_text_layer(self, tmp_path: Path) -> None:
         fetcher = FakeFetcher()
         fetcher.bodies.append(build_pdf(["", ""]))
