@@ -33,6 +33,7 @@ dependencies = [
 
 [project.scripts]
 paper-organize = "paperorganize.cli:main"
+paper-organize-mcp = "paperorganize.mcp_server:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
