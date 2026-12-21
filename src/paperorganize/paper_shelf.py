@@ -110,8 +110,16 @@ class PaperShelf:
         raise FetchRefusedError(message)
 
     def record(self, record: PaperRecord) -> None:
-        """Add or replace the index entry for record.sha256."""
-        records = self._load_index()
+        """Add or replace the index entry for record.sha256.
+
+        A name belongs to one paper: an older entry with this name describes
+        a file that has since been deleted, so it goes.
+        """
+        records = {
+            sha: entry
+            for sha, entry in self._load_index().items()
+            if entry.name != record.name
+        }
         records[record.sha256] = record
         payload = {"papers": {sha: asdict(entry) for sha, entry in records.items()}}
         temporary = self._index_path.with_name(f".{INDEX_NAME}.{uuid.uuid4().hex}")

@@ -335,6 +335,25 @@ class TestFiles:
         assert "One" in connector.read_paper(first["name"])["text"]
         assert "Two" in connector.read_paper(second["name"])["text"]
 
+    def test_reused_name_never_returns_the_deleted_paper_as_saved(
+        self, tmp_path: Path
+    ) -> None:
+        fetcher = FakeFetcher()
+        one = build_pdf(["One"], title="Clash", author="A Lovelace")
+        two = build_pdf(["Two"], title="Clash", author="A Lovelace")
+        fetcher.bodies.extend([one, two, one])
+        connector = make_connector(tmp_path, fetcher)
+
+        first = connector.fetch_paper("https://papers.example/1.pdf")
+        (tmp_path / "from-claude" / first["name"]).unlink()
+        second = connector.fetch_paper("https://papers.example/2.pdf")
+        again = connector.fetch_paper("https://papers.example/1.pdf")
+
+        assert second["name"] == first["name"]
+        assert again["already_saved"] is False
+        assert again["name"] == "Lovelace_2026_Clash_1.pdf"
+        assert "One" in again["text"]
+
     def test_index_records_sha_name_source_and_time(self, tmp_path: Path) -> None:
         fetcher = FakeFetcher()
         body = build_pdf(["Body"], title="Indexed", author="Ada Lovelace")
