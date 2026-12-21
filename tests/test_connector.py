@@ -19,6 +19,7 @@ from paperorganize.connector import (
 )
 from paperorganize.exceptions import FetchRefusedError
 from paperorganize.fetch_guard import FetchedFile
+from paperorganize.metadata_extraction.api_clients import ArxivClient, CrossRefClient
 from paperorganize.models import PaperMetadata
 from paperorganize.paper_shelf import PaperRecord, PaperShelf
 from paperorganize.sources import AllowedSources, Source
@@ -142,6 +143,23 @@ class TestArxivNaming:
 
         assert result["title"] == "From The PDF"
 
+    def test_fallback_after_a_failed_lookup_asks_no_api_again(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        asked: list[str] = []
+        monkeypatch.setattr(
+            ArxivClient, "get_metadata", lambda _self, paper_id: asked.append(paper_id)
+        )
+        fetcher = FakeFetcher()
+        fetcher.bodies.append(build_pdf(["arXiv:1706.03762v7"], title="From The PDF"))
+
+        result = make_connector(tmp_path, fetcher).fetch_paper(
+            "https://arxiv.org/abs/1706.03762"
+        )
+
+        assert result["title"] == "From The PDF"
+        assert asked == []
+
     def test_abs_url_fetches_pdf_by_id_and_names_from_api(self, tmp_path: Path) -> None:
         fetcher = FakeFetcher()
         fetcher.bodies.append(build_pdf(["Attention text"]))
@@ -238,6 +256,27 @@ class TestGenericNaming:
 
         assert result["name"] == "Anthropic_2026_Claude_System_Card.pdf"
         assert result["authors"] == ["Anthropic"]
+
+    def test_a_cited_paper_does_not_name_the_paper_citing_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(ArxivClient, "get_metadata", lambda *_args: ATTENTION)
+        monkeypatch.setattr(CrossRefClient, "get_metadata", lambda *_args: ATTENTION)
+        fetcher = FakeFetcher()
+        fetcher.bodies.append(
+            build_pdf(
+                ["We build on arXiv:1706.03762 and doi:10.1234/cited.5678"],
+                title="System Card",
+            )
+        )
+
+        result = make_connector(tmp_path, fetcher).fetch_paper(
+            "https://assets.claude.com/card.pdf"
+        )
+
+        assert result["name"] == "Anthropic_2026_System_Card.pdf"
+        assert result["authors"] == ["Anthropic"]
+        assert result["arxiv_id"] is None
 
     def test_source_author_and_url_name_without_disposition(
         self, tmp_path: Path

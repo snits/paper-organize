@@ -14,7 +14,7 @@ from urllib.parse import unquote, urlparse
 
 from .exceptions import FetchRefusedError
 from .fetch_guard import FetchedFile
-from .metadata import extract_pdf_metadata, generate_filename
+from .metadata import extract_embedded_metadata, generate_filename
 from .metadata_extraction.api_clients import ArxivClient
 from .models import PaperMetadata
 from .paper_shelf import (
@@ -56,7 +56,7 @@ class PaperConnector:
         shelf: PaperShelf,
         *,
         arxiv_metadata: ArxivLookup | None = None,
-        extract_metadata: MetadataExtractor = extract_pdf_metadata,
+        extract_metadata: MetadataExtractor = extract_embedded_metadata,
         today: Callable[[], datetime.date] | None = None,
         fetches_per_hour: int = DEFAULT_FETCHES_PER_HOUR,
         clock: Callable[[], float] = time.monotonic,
@@ -181,7 +181,6 @@ class PaperConnector:
             authors=list(metadata.authors or []),
             year=metadata.year,
             arxiv_id=metadata.arxiv_id,
-            doi=metadata.doi,
         )
         try:
             self._shelf.record(record)
@@ -287,7 +286,6 @@ def _describe(record: PaperRecord) -> dict[str, Any]:
         "authors": record.authors,
         "year": record.year,
         "arxiv_id": record.arxiv_id,
-        "doi": record.doi,
         "source_url": record.source_url,
         "final_url": record.final_url,
         "sha256": record.sha256,

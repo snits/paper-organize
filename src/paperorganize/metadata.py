@@ -70,6 +70,18 @@ def extract_pdf_metadata(pdf_path: str) -> PaperMetadata:
     return metadata
 
 
+def extract_embedded_metadata(pdf_path: str) -> PaperMetadata:
+    """Extract only what the PDF's own Info fields say, with no network lookups.
+
+    Identifiers in the text are ignored: they may belong to a cited paper.
+    """
+    metadata = PaperMetadata()
+    _extract_with_pypdf(pdf_path, metadata)
+    if not metadata.year and metadata.title:
+        _extract_year_from_title(metadata.title, metadata)
+    return metadata
+
+
 def _extract_year_from_pdf_dates(pdf_meta: dict, metadata: PaperMetadata) -> None:
     """Extract year from PDF creation or modification dates."""
     for date_field in ["/CreationDate", "/ModDate"]:

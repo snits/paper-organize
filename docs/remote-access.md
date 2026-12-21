@@ -30,7 +30,7 @@ List the sources fetches may use. The server reads this file at start, so restar
 Each `[[source]]` has a `host`, a `kind` and an optional `author`:
 
 - `kind = "arxiv"`: the arXiv id comes from the `/abs/` or `/pdf/` link, with its version kept. The PDF comes from `<host>/pdf/<id>`, and the title, authors and year come from the arXiv API.
-- `kind = "generic"`: the title comes from the `name` argument, else the PDF's own metadata (the CLI's extraction, DOI lookup included), else the Content-Disposition or link file name. `author` is used when the PDF names no author. The year falls back to the fetch date.
+- `kind = "generic"`: the title comes from the `name` argument, else the PDF's own title field, else the Content-Disposition or link file name. `author` is used when the PDF names no author. The year comes from the PDF's dates or title, else the fetch date. Unlike the CLI, the server looks up no DOI or arXiv id found in the text, because it may belong to a cited paper.
 
 A host must match exactly, and every redirect must land on a listed host too. A refusal names the host it refused, so it can be added. With no file, or no sources, every fetch is refused.
 

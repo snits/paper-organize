@@ -51,7 +51,7 @@ def build_server(connector: PaperConnector) -> MCPServer:
         metadata names it badly.
 
         Returns two text blocks: JSON metadata (name, title, authors, year,
-        arxiv_id, doi, source_url, final_url, sha256, bytes, page_count,
+        arxiv_id, source_url, final_url, sha256, bytes, page_count,
         text_layer, already_saved, start_page, end_page, next_page, truncated),
         then the text of the first pages with a '--- page N ---' marker before
         each page. When next_page is not null, call read_paper for the rest.

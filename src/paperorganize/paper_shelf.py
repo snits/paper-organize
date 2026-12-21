@@ -44,7 +44,6 @@ class PaperRecord:
     authors: list[str] = field(default_factory=list)
     year: int | None = None
     arxiv_id: str | None = None
-    doi: str | None = None
 
 
 @dataclass
