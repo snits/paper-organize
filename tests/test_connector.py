@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pdfplumber.page import Page
 
 from paperorganize.connector import (
     DEFAULT_FETCHES_PER_HOUR,
@@ -578,6 +579,28 @@ class TestText:
 
         assert result["text_layer"] == "empty"
         assert pdf_files(tmp_path) == [result["name"]]
+
+    def test_only_one_page_is_held_in_memory_at_a_time(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        parsed: list[int] = []
+        held: list[int] = []
+        parse = Page.parse_objects
+
+        def counting_parse(page: Page) -> Any:
+            parsed.append(page.page_number)
+            held.append(sum(hasattr(other, "_objects") for other in page.pdf.pages))
+            return parse(page)
+
+        monkeypatch.setattr(Page, "parse_objects", counting_parse)
+        fetcher = FakeFetcher()
+        # Pages with no text make the text-layer check walk the whole paper.
+        fetcher.bodies.append(build_pdf(["", "", "", "Text"]))
+
+        make_connector(tmp_path, fetcher).fetch_paper("https://papers.example/x.pdf")
+
+        assert parsed == [1, 2, 3, 4, 1, 2, 3, 4]
+        assert set(held) == {0}
 
     def test_start_page_past_the_end_is_refused(self, tmp_path: Path) -> None:
         fetcher = FakeFetcher()

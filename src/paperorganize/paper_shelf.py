@@ -155,6 +155,7 @@ def page_summary(path: Path) -> tuple[int, str]:
         for page in pdf.pages:
             if page.chars:
                 return page_count, "ok"
+            page.close()
     return page_count, "empty"
 
 
@@ -173,10 +174,12 @@ def read_pages(path: Path, start_page: int, max_chars: int) -> PageText:
             raise FetchRefusedError(message)
         end_page = start_page - 1
         for number in range(start_page, page_count + 1):
-            piece = (
-                f"--- page {number} ---\n"
-                f"{pdf.pages[number - 1].extract_text(x_tolerance_ratio=WORD_GAP_RATIO) or ''}"
-            )
+            page = pdf.pages[number - 1]
+            text = page.extract_text(x_tolerance_ratio=WORD_GAP_RATIO) or ""
+            # pdfplumber keeps every parsed page until told otherwise, and a
+            # page of dense vector figures takes tens of megabytes.
+            page.close()
+            piece = f"--- page {number} ---\n{text}"
             separator = 2 if parts else 0
             if used + separator + len(piece) > max_chars:
                 if parts:
