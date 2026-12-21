@@ -533,20 +533,51 @@ class TestText:
         assert part["next_page"] == 4
         assert len(part["text"]) <= 1200
 
-    def test_page_longer_than_max_chars_is_cut_and_reading_moves_on(
-        self, tmp_path: Path
+    @pytest.mark.parametrize("max_chars", [1, 700, 1000])
+    def test_page_longer_than_max_chars_is_read_in_parts_without_loss(
+        self, tmp_path: Path, max_chars: int
     ) -> None:
+        pages = [
+            "".join(chr(97 + (n * 7 + i * i) % 26) for i in range(size))
+            for n, size in enumerate((30, 6, 4) if max_chars == 1 else (900, 60, 1500))
+        ]
         fetcher = FakeFetcher()
-        fetcher.bodies.append(long_paper(3, 4000))
+        fetcher.bodies.append(build_pdf(pages, title="Long Pages"))
         connector = make_connector(tmp_path, fetcher)
         name = connector.fetch_paper("https://papers.example/m.pdf")["name"]
 
-        part = connector.read_paper(name, start_page=1, max_chars=1000)
+        read = dict.fromkeys(range(1, 4), "")
+        at: dict[str, Any] = {"next_page": 1, "next_char": 0}
+        for _ in range(50):
+            at = connector.read_paper(
+                name,
+                start_page=at["next_page"],
+                start_char=at["next_char"],
+                max_chars=max_chars,
+            )
+            assert max_chars == 1 or len(at["text"]) <= max_chars
+            assert at["truncated"] is (at["next_char"] > 0)
+            for piece in at["text"].split("\n\n"):
+                marker, _, text = piece.partition("\n")
+                read[int(marker.split()[2])] += text
+            if at["next_page"] is None:
+                break
 
-        assert len(part["text"]) <= 1000
-        assert part["end_page"] == 1
-        assert part["truncated"] is True
-        assert part["next_page"] == 2
+        assert at["next_page"] is None
+        assert at["next_char"] == 0
+        assert list(read.values()) == pages
+
+    def test_start_char_past_the_end_of_the_page_is_refused(
+        self, tmp_path: Path
+    ) -> None:
+        fetcher = FakeFetcher()
+        fetcher.bodies.append(build_pdf(["Short"], title="Short"))
+        connector = make_connector(tmp_path, fetcher)
+        name = connector.fetch_paper("https://papers.example/s.pdf")["name"]
+
+        for start_char in (-1, 6):
+            with pytest.raises(FetchRefusedError, match="start_char"):
+                connector.read_paper(name, start_char=start_char)
 
     def test_max_chars_is_capped(self, tmp_path: Path) -> None:
         fetcher = FakeFetcher()

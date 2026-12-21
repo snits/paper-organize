@@ -125,6 +125,35 @@ class TestOverHttp:
         text = "\n".join(texts(result)[1] for result in results)
         assert all(text.count(f"--- page {n} ---") == 1 for n in range(1, 46))
 
+    def test_a_long_page_is_resumed_where_it_was_cut(
+        self, served: tuple[str, FakeFetcher]
+    ) -> None:
+        url, fetcher = served
+        fetcher.bodies.append(build_pdf(["a" * 500 + "b" * 500], title="One Page"))
+
+        async def read_in_two(client: Client) -> list[Any]:
+            first = await client.call_tool(
+                "fetch_paper", {"url": "https://papers.example/one.pdf"}
+            )
+            name = json.loads(texts(first)[0])["name"]
+            cut = await client.call_tool("read_paper", {"name": name, "max_chars": 600})
+            meta = json.loads(texts(cut)[0])
+            rest = await client.call_tool(
+                "read_paper",
+                {
+                    "name": name,
+                    "start_page": meta["next_page"],
+                    "start_char": meta["next_char"],
+                },
+            )
+            return [cut, rest]
+
+        cut, rest = asyncio.run(session(url, read_in_two))
+
+        bodies = [texts(part)[1].split("\n", 1)[1] for part in (cut, rest)]
+        assert "".join(bodies) == "a" * 500 + "b" * 500
+        assert json.loads(texts(rest)[0])["next_page"] is None
+
     def test_refusal_reaches_the_caller_and_the_log(
         self, served: tuple[str, FakeFetcher], caplog: pytest.LogCaptureFixture
     ) -> None:

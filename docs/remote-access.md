@@ -3,7 +3,7 @@
 `paper-organize-mcp` lets Claude (Duet, or any claude.ai chat) fetch papers that its own sandbox cannot download. It is a systemd user service on loopback, published by Tailscale Funnel and authenticated by a static bearer token. It has two tools:
 
 - `fetch_paper(url, name?)` downloads a PDF from an allowed source, names it the way the CLI does, saves it, and returns its metadata and the first pages of text (up to 60,000 characters).
-- `read_paper(name, start_page, max_chars)` returns more pages of a paper `fetch_paper` saved. It opens only papers in the connector's own `index.json`, never a path, so the rest of your library stays private.
+- `read_paper(name, start_page, max_chars, start_char)` returns more pages of a paper `fetch_paper` saved. Passing back `next_page` and `next_char` reads on without gaps, even inside a page too long for `max_chars`. It opens only papers in the connector's own `index.json`, never a path, so the rest of your library stays private.
 
 Papers land in `PAPER_MCP_DIR`, which defaults to `$PAPERS_DIR/from-claude`. The server writes nowhere else. Downloads go to `.incoming/` inside it, are named, then moved into place without overwriting anything. The same file fetched twice is kept once.
 

@@ -98,22 +98,29 @@ class PaperConnector:
             "start_page": pages.start_page,
             "end_page": pages.end_page,
             "next_page": pages.next_page,
+            "next_char": pages.next_char,
             "truncated": pages.truncated,
             "text": pages.text,
         }
 
     def read_paper(
-        self, name: str, start_page: int = 1, max_chars: int = MAX_TEXT_CHARS
+        self,
+        name: str,
+        start_page: int = 1,
+        max_chars: int = MAX_TEXT_CHARS,
+        start_char: int = 0,
     ) -> dict[str, Any]:
-        """More text of a paper fetch_paper saved, from start_page on."""
+        """More text of a saved paper, from start_char in start_page on."""
         path = self._shelf.path_of(name)
-        pages = read_pages(path, start_page, max(1, min(max_chars, MAX_TEXT_CHARS)))
+        limit = max(1, min(max_chars, MAX_TEXT_CHARS))
+        pages = read_pages(path, start_page, limit, start_char)
         return {
             "name": name,
             "page_count": pages.page_count,
             "start_page": pages.start_page,
             "end_page": pages.end_page,
             "next_page": pages.next_page,
+            "next_char": pages.next_char,
             "truncated": pages.truncated,
             "text": pages.text,
         }

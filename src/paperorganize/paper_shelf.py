@@ -55,6 +55,8 @@ class PageText:
     end_page: int
     page_count: int
     next_page: int | None
+    # Where in next_page to go on: 0 unless its text was cut part-way.
+    next_char: int
     truncated: bool
 
 
@@ -159,14 +161,18 @@ def page_summary(path: Path) -> tuple[int, str]:
     return page_count, "empty"
 
 
-def read_pages(path: Path, start_page: int, max_chars: int) -> PageText:
+def read_pages(
+    path: Path, start_page: int, max_chars: int, start_char: int = 0
+) -> PageText:
     """Whole pages from start_page while they fit in max_chars.
 
-    A single page longer than max_chars is cut, so reading always moves on.
+    A first page that does not fit is cut, and next_page and next_char say
+    where to go on. start_char skips that much of start_page's text. Each call
+    returns at least one character of a cut page, so reading always moves on.
     """
     parts: list[str] = []
     used = 0
-    truncated = False
+    next_char = 0
     with pdfplumber.open(path) as pdf:
         page_count = len(pdf.pages)
         if not 1 <= start_page <= page_count:
@@ -179,24 +185,38 @@ def read_pages(path: Path, start_page: int, max_chars: int) -> PageText:
             # pdfplumber keeps every parsed page until told otherwise, and a
             # page of dense vector figures takes tens of megabytes.
             page.close()
-            piece = f"--- page {number} ---\n{text}"
+            marker = f"--- page {number} ---\n"
+            if number == start_page:
+                if not 0 <= start_char <= len(text):
+                    message = (
+                        f"start_char {start_char} is outside page {number}, "
+                        f"which has {len(text)} characters"
+                    )
+                    raise FetchRefusedError(message)
+                text = text[start_char:]
             separator = 2 if parts else 0
-            if used + separator + len(piece) > max_chars:
+            if used + separator + len(marker) + len(text) > max_chars:
                 if parts:
                     break
-                piece = piece[:max_chars]
-                truncated = True
-            parts.append(piece)
-            used += separator + len(piece)
+                room = max(1, max_chars - len(marker))
+                if len(text) > room:
+                    text = text[:room]
+                    next_char = start_char + room
+            parts.append(marker + text)
+            used += separator + len(marker) + len(text)
             end_page = number
-            if truncated:
+            if next_char:
                 break
-    next_page = end_page + 1 if end_page < page_count else None
+    if next_char:
+        next_page: int | None = end_page
+    else:
+        next_page = end_page + 1 if end_page < page_count else None
     return PageText(
         text="\n\n".join(parts),
         start_page=start_page,
         end_page=end_page,
         page_count=page_count,
         next_page=next_page,
-        truncated=truncated,
+        next_char=next_char,
+        truncated=next_char > 0,
     )
