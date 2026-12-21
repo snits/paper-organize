@@ -4,6 +4,7 @@
 
 import datetime
 import ipaddress
+import logging
 import socket
 import ssl
 import time
@@ -343,6 +344,19 @@ class TestContent:
             )
         assert time.monotonic() - started < 4
         assert list(incoming.iterdir()) == []
+
+    def test_a_newline_in_the_url_cannot_forge_a_log_line(
+        self, incoming: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        guard = FetchGuard(AllowedSources([]))
+
+        caplog.set_level(logging.INFO, logger="paperorganize")
+        with pytest.raises(FetchRefusedError):
+            guard.fetch("ftp://x.example/\nfetch url=forged", incoming / "p")
+
+        (record,) = caplog.records
+        assert "forged" in record.getMessage()
+        assert "\n" not in record.getMessage()
 
     def test_https_download_succeeds(
         self, https_server: HTTPServer, incoming: Path

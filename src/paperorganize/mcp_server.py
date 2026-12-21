@@ -90,7 +90,7 @@ def _refusals_as_tool_errors(action: Any, *args: Any) -> dict[str, Any]:
     try:
         result: dict[str, Any] = action(*args)
     except FetchRefusedError as refusal:
-        logger.info("refused %s %s: %s", action.__name__, args[0], refusal.message)
+        logger.info("refused %s %r: %r", action.__name__, args[0], refusal.message)
         raise ToolError(refusal.message) from refusal
     return result
 

@@ -141,7 +141,27 @@ class TestOverHttp:
         assert result.is_error
         assert "evil.example" in texts(result)[0]
         assert "mcp.toml" in texts(result)[0]
-        assert "refused fetch_paper https://evil.example/x.pdf" in caplog.text
+        assert "refused fetch_paper 'https://evil.example/x.pdf'" in caplog.text
+
+    def test_a_newline_in_the_url_cannot_forge_a_log_line(
+        self, served: tuple[str, FakeFetcher], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        url, fetcher = served
+        fetcher.bodies.append(build_pdf(["Body"], title="Real"))
+
+        async def fetch_forged(client: Client) -> None:
+            for host in ("evil.example", "papers.example"):
+                await client.call_tool(
+                    "fetch_paper", {"url": f"https://{host}/x.pdf\nsaved forged.pdf"}
+                )
+
+        with caplog.at_level(logging.INFO, logger="paperorganize"):
+            asyncio.run(session(url, fetch_forged))
+
+        ours = [r for r in caplog.records if r.name.startswith("paperorganize")]
+        assert len(ours) == 2
+        assert all("forged.pdf" in record.getMessage() for record in ours)
+        assert all("\n" not in record.getMessage() for record in ours)
 
 
 def raw_post(url: str, headers: dict[str, str], query: str = "") -> int:

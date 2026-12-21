@@ -373,8 +373,9 @@ class FetchGuard:
 
     @staticmethod
     def _log(attempt: _Attempt, result: str) -> None:
+        # %r, because a URL may hold a newline that would start a forged line.
         logger.info(
-            "fetch url=%s final_url=%s connected=%s bytes=%d result=%s",
+            "fetch url=%r final_url=%r connected=%s bytes=%d result=%r",
             attempt.url,
             attempt.final_url or attempt.url,
             attempt.peers[-1] if attempt.peers else "-",

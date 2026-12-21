@@ -188,7 +188,7 @@ class PaperConnector:
             # Unindexed, the paper could never be read or deduped.
             (self._shelf.directory / saved_name).unlink(missing_ok=True)
             raise
-        logger.info("saved %s sha256=%s from %s", saved_name, fetched.sha256, url)
+        logger.info("saved %s sha256=%s from %r", saved_name, fetched.sha256, url)
         return record, False
 
     def _metadata(
