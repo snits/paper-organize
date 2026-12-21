@@ -12,7 +12,6 @@ Coordinates the complete extraction pipeline:
 """
 
 import logging
-from typing import List
 
 from paperorganize.models import PaperMetadata
 
@@ -32,7 +31,7 @@ class EnhancedMetadataExtractor:
         self.crossref_client = CrossRefClient()
 
         # Text extractors in fallback order (best to most reliable)
-        self.text_extractors: List[PDFTextExtractor] = [
+        self.text_extractors: list[PDFTextExtractor] = [
             PyPDFExtractor(),  # PyPDF works reliably for arXiv ID extraction
             PdfPlumberExtractor(),  # Fallback (may miss academic identifiers)
         ]
@@ -87,7 +86,7 @@ class EnhancedMetadataExtractor:
         return ""
 
     def _process_doi_matches(
-        self, doi_matches: List[IdentifierMatch], metadata: PaperMetadata
+        self, doi_matches: list[IdentifierMatch], metadata: PaperMetadata
     ) -> None:
         """Process DOI matches and enrich metadata.
 
@@ -116,7 +115,7 @@ class EnhancedMetadataExtractor:
             self._merge_crossref_metadata(crossref_metadata, metadata)
 
     def _process_arxiv_matches(
-        self, arxiv_matches: List[IdentifierMatch], metadata: PaperMetadata
+        self, arxiv_matches: list[IdentifierMatch], metadata: PaperMetadata
     ) -> None:
         """Process arXiv matches and enrich metadata.
 

@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: MIT
 
 import tempfile
+from collections.abc import Generator
 from pathlib import Path
-from typing import Generator
 
 import pytest
 from pytest_httpserver import HTTPServer

@@ -3,12 +3,11 @@
 # SPDX-License-Identifier: MIT
 
 import re
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
 from urllib.parse import urlparse
-
-import tomllib
 
 from .exceptions import FetchRefusedError
 

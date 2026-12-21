@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 def _is_valid_academic_year(year: int) -> bool:
     """Check if year is reasonable for academic papers."""
-    current_year = datetime.datetime.now(tz=datetime.timezone.utc).year
+    current_year = datetime.datetime.now(tz=datetime.UTC).year
     return MIN_ACADEMIC_YEAR <= year <= current_year + MAX_YEAR_OFFSET
 
 

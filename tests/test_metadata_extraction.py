@@ -324,9 +324,12 @@ class TestApiClients:
         client = ArxivClient()
 
         # Mock import to fail
-        with patch.dict("sys.modules", {"arxiv": None}), patch(
-            "builtins.__import__",
-            side_effect=ImportError("No module named 'arxiv'"),
+        with (
+            patch.dict("sys.modules", {"arxiv": None}),
+            patch(
+                "builtins.__import__",
+                side_effect=ImportError("No module named 'arxiv'"),
+            ),
         ):
             result = client.get_metadata("2401.12345")
             assert result is None
@@ -429,14 +432,17 @@ class TestEnhancedMetadataExtractor:
         extractor = EnhancedMetadataExtractor()
 
         # Mock all text extractors to fail using patch.object
-        with patch.object(
-            extractor.text_extractors[0],
-            "extract_text",
-            side_effect=Exception("Extraction failed"),
-        ), patch.object(
-            extractor.text_extractors[1],
-            "extract_text",
-            side_effect=Exception("Extraction failed"),
+        with (
+            patch.object(
+                extractor.text_extractors[0],
+                "extract_text",
+                side_effect=Exception("Extraction failed"),
+            ),
+            patch.object(
+                extractor.text_extractors[1],
+                "extract_text",
+                side_effect=Exception("Extraction failed"),
+            ),
         ):
             metadata = PaperMetadata()
 
@@ -452,14 +458,17 @@ class TestEnhancedMetadataExtractor:
         extractor = EnhancedMetadataExtractor()
 
         # Mock first extractor to fail, second to succeed
-        with patch.object(
-            extractor.text_extractors[0],
-            "extract_text",
-            side_effect=Exception("First failed"),
-        ), patch.object(
-            extractor.text_extractors[1],
-            "extract_text",
-            return_value="Extracted text",
+        with (
+            patch.object(
+                extractor.text_extractors[0],
+                "extract_text",
+                side_effect=Exception("First failed"),
+            ),
+            patch.object(
+                extractor.text_extractors[1],
+                "extract_text",
+                return_value="Extracted text",
+            ),
         ):
             with tempfile.NamedTemporaryFile(suffix=".pdf") as tmp_file:
                 result = extractor._extract_text_with_fallback(tmp_file.name)
@@ -471,14 +480,17 @@ class TestEnhancedMetadataExtractor:
         extractor = EnhancedMetadataExtractor()
 
         # Mock all extractors to fail
-        with patch.object(
-            extractor.text_extractors[0],
-            "extract_text",
-            side_effect=Exception("Failed"),
-        ), patch.object(
-            extractor.text_extractors[1],
-            "extract_text",
-            side_effect=Exception("Failed"),
+        with (
+            patch.object(
+                extractor.text_extractors[0],
+                "extract_text",
+                side_effect=Exception("Failed"),
+            ),
+            patch.object(
+                extractor.text_extractors[1],
+                "extract_text",
+                side_effect=Exception("Failed"),
+            ),
         ):
             with tempfile.NamedTemporaryFile(suffix=".pdf") as tmp_file:
                 result = extractor._extract_text_with_fallback(tmp_file.name)

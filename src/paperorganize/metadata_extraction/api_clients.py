@@ -12,7 +12,7 @@ Provides MIT-licensed API clients for:
 import logging
 import re
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 # HTTP status codes
 HTTP_OK = 200
@@ -33,7 +33,7 @@ class ArxivClient:
         self._last_request_time = 0.0
         self._min_request_interval = 3.0  # Polite rate limiting for arXiv API
 
-    def get_metadata(self, arxiv_id: str) -> Optional[Dict[str, Any]]:
+    def get_metadata(self, arxiv_id: str) -> dict[str, Any] | None:
         """Get metadata for arXiv paper using official arxiv.py library.
 
         Args:
@@ -130,7 +130,7 @@ class CrossRefClient:
             "Accept": "application/json",
         }
 
-    def get_metadata(self, doi: str) -> Optional[Dict[str, Any]]:
+    def get_metadata(self, doi: str) -> dict[str, Any] | None:
         """Get metadata for DOI using CrossRef REST API.
 
         Args:
@@ -207,7 +207,7 @@ class CrossRefClient:
 
         self._last_request_time = time.time()
 
-    def _normalize_doi(self, doi: str) -> Optional[str]:
+    def _normalize_doi(self, doi: str) -> str | None:
         """Normalize DOI to standard format and validate.
 
         Args:
@@ -232,14 +232,14 @@ class CrossRefClient:
 
         return clean_doi
 
-    def _extract_title(self, work: Dict[str, Any]) -> Optional[str]:
+    def _extract_title(self, work: dict[str, Any]) -> str | None:
         """Extract title from CrossRef work data."""
         titles = work.get("title", [])
         if titles and isinstance(titles, list):
             return titles[0].strip() if titles[0] else None
         return None
 
-    def _extract_authors(self, work: Dict[str, Any]) -> List[str]:
+    def _extract_authors(self, work: dict[str, Any]) -> list[str]:
         """Extract authors from CrossRef work data."""
         authors = []
         for author in work.get("author", []):
@@ -254,7 +254,7 @@ class CrossRefClient:
 
         return authors
 
-    def _extract_year(self, work: Dict[str, Any]) -> Optional[int]:
+    def _extract_year(self, work: dict[str, Any]) -> int | None:
         """Extract publication year from CrossRef work data."""
         # Try different date fields
         for date_field in ["published-print", "published-online", "created"]:
@@ -270,7 +270,7 @@ class CrossRefClient:
                     continue
         return None
 
-    def _extract_journal(self, work: Dict[str, Any]) -> Optional[str]:
+    def _extract_journal(self, work: dict[str, Any]) -> str | None:
         """Extract journal name from CrossRef work data."""
         containers = work.get("container-title", [])
         if containers and isinstance(containers, list):

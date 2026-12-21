@@ -94,9 +94,10 @@ def test_determine_download_directory_default_papers() -> None:
 
 def test_determine_download_directory_returns_papers_path() -> None:
     """Test that _determine_download_directory returns ~/Papers path (no fallback logic)."""
-    with patch.dict(os.environ, {}, clear=True), patch(
-        "paperorganize.cli.Path.home"
-    ) as mock_home:
+    with (
+        patch.dict(os.environ, {}, clear=True),
+        patch("paperorganize.cli.Path.home") as mock_home,
+    ):
         fake_home = Path("/fake/home")
         mock_home.return_value = fake_home
 
@@ -129,8 +130,9 @@ def test_setup_download_directory_first_run_papers_dir() -> None:
         assert not papers_dir.exists()
 
         # Clear environment and mock home directory
-        with patch.dict(os.environ, {}, clear=True), patch(
-            "paperorganize.cli.Path.home", return_value=fake_home
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("paperorganize.cli.Path.home", return_value=fake_home),
         ):
             result_dir, is_first_run = _setup_download_directory(None, quiet=True)
 
@@ -145,9 +147,11 @@ def test_setup_download_directory_first_run_message() -> None:
         fake_home = Path(temp_dir)
 
         runner = CliRunner()
-        with patch("paperorganize.cli.Path.home", return_value=fake_home), patch.dict(
-            os.environ, {}, clear=True
-        ), runner.isolated_filesystem():
+        with (
+            patch("paperorganize.cli.Path.home", return_value=fake_home),
+            patch.dict(os.environ, {}, clear=True),
+            runner.isolated_filesystem(),
+        ):
             result_dir, is_first_run = _setup_download_directory(None, quiet=False)
             assert is_first_run
 
@@ -158,8 +162,9 @@ def test_setup_download_directory_quiet_no_message() -> None:
         fake_home = Path(temp_dir)
         papers_dir = fake_home / "Papers"
 
-        with patch("paperorganize.cli.Path.home", return_value=fake_home), patch.dict(
-            os.environ, {}, clear=True
+        with (
+            patch("paperorganize.cli.Path.home", return_value=fake_home),
+            patch.dict(os.environ, {}, clear=True),
         ):
             result_dir, is_first_run = _setup_download_directory(None, quiet=True)
             assert result_dir == papers_dir
@@ -182,9 +187,10 @@ def test_cli_respects_papers_dir_env() -> None:
     with tempfile.TemporaryDirectory() as temp_dir:
         papers_dir = str(Path(temp_dir) / "test_papers")
 
-        with patch.dict(os.environ, {"PAPERS_DIR": papers_dir}), patch(
-            "paperorganize.processors.download_file"
-        ) as mock_download:
+        with (
+            patch.dict(os.environ, {"PAPERS_DIR": papers_dir}),
+            patch("paperorganize.processors.download_file") as mock_download,
+        ):
             result = runner.invoke(main, ["https://example.com/test.pdf", "--quiet"])
 
             # Should succeed and use our custom directory
@@ -205,8 +211,9 @@ def test_setup_download_directory_fallback_to_cwd() -> None:
         cwd = Path.cwd()
 
         # Clear environment and mock home directory
-        with patch.dict(os.environ, {}, clear=True), patch(
-            "paperorganize.cli.Path.home", return_value=fake_home
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("paperorganize.cli.Path.home", return_value=fake_home),
         ):
             # Track which paths had mkdir called
             mkdir_calls = []

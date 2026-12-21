@@ -5,8 +5,9 @@
 import contextlib
 import re
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional, TypeVar
+from typing import TypeVar
 from urllib.parse import urlparse
 
 import requests
@@ -88,7 +89,7 @@ def with_retry(
     for attempt in range(max_retries + 1):
         try:
             return func()
-        except retryable_exceptions as e:  # noqa: PERF203
+        except retryable_exceptions as e:
             last_exception = e
             if attempt < max_retries:
                 delay = calculate_retry_delay(attempt, initial_delay, multiplier)
@@ -210,7 +211,7 @@ def _is_pdf_content_type(response: requests.Response) -> bool:
 
 def _extract_filename_from_content_disposition(
     response: requests.Response,
-) -> Optional[str]:
+) -> str | None:
     """Extract filename from Content-Disposition header.
 
     Args:
@@ -272,7 +273,7 @@ def _get_content_length(response: requests.Response) -> int:
 def _write_content_to_file(
     response: requests.Response,
     dest_path: Path,
-    progress_callback: Optional[Callable[[int, int], None]],
+    progress_callback: Callable[[int, int], None] | None,
     total_bytes: int,
 ) -> int:
     """Write response content to file with progress tracking.
@@ -376,7 +377,7 @@ def _fetch_response_with_retry(url: str) -> requests.Response:
     return response
 
 
-def get_download_info(url: str) -> tuple[Optional[str], bool]:
+def get_download_info(url: str) -> tuple[str | None, bool]:
     """Get download information from URL headers without downloading content.
 
     Args:
@@ -437,7 +438,7 @@ def get_download_info(url: str) -> tuple[Optional[str], bool]:
 def download_file(
     url: str,
     destination_path: str,
-    progress_callback: Optional[Callable[[int, int], None]] = None,
+    progress_callback: Callable[[int, int], None] | None = None,
 ) -> None:
     """Download a file from URL to destination path.
 

@@ -67,9 +67,7 @@ class PaperConnector:
         self._shelf = shelf
         self._arxiv_metadata = arxiv_metadata or ArxivClient().get_metadata
         self._extract_metadata = extract_metadata
-        self._today = today or (
-            lambda: datetime.datetime.now(tz=datetime.timezone.utc).date()
-        )
+        self._today = today or (lambda: datetime.datetime.now(tz=datetime.UTC).date())
         self._fetches_per_hour = fetches_per_hour
         self._clock = clock
         self._metadata_seconds = metadata_seconds
@@ -171,7 +169,7 @@ class PaperConnector:
             sha256=fetched.sha256,
             source_url=url,
             final_url=fetched.final_url,
-            fetched_at=datetime.datetime.now(tz=datetime.timezone.utc).isoformat(
+            fetched_at=datetime.datetime.now(tz=datetime.UTC).isoformat(
                 timespec="seconds"
             ),
             bytes=fetched.size,

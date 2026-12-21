@@ -13,7 +13,6 @@ Provides robust pattern matching for:
 import logging
 import re
 from dataclasses import dataclass
-from typing import Dict, List
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +53,7 @@ ARXIV_PATTERNS = [
 ]
 
 
-def find_doi_patterns(text: str) -> List[IdentifierMatch]:
+def find_doi_patterns(text: str) -> list[IdentifierMatch]:
     """Find DOI patterns in text with confidence scoring.
 
     Args:
@@ -86,7 +85,7 @@ def find_doi_patterns(text: str) -> List[IdentifierMatch]:
                 )
 
     # Remove duplicates and sort by confidence
-    unique_matches: Dict[str, IdentifierMatch] = {}
+    unique_matches: dict[str, IdentifierMatch] = {}
     for identifier_match in matches:
         if (
             identifier_match.identifier not in unique_matches
@@ -98,7 +97,7 @@ def find_doi_patterns(text: str) -> List[IdentifierMatch]:
     return sorted(unique_matches.values(), key=lambda x: x.confidence, reverse=True)
 
 
-def find_arxiv_patterns(text: str) -> List[IdentifierMatch]:
+def find_arxiv_patterns(text: str) -> list[IdentifierMatch]:
     """Find arXiv ID patterns in text with confidence scoring.
 
     Args:
@@ -136,7 +135,7 @@ def find_arxiv_patterns(text: str) -> List[IdentifierMatch]:
                 )
 
     # Remove duplicates and sort by confidence
-    unique_matches: Dict[str, IdentifierMatch] = {}
+    unique_matches: dict[str, IdentifierMatch] = {}
     for identifier_match in matches:
         if (
             identifier_match.identifier not in unique_matches

@@ -2,7 +2,7 @@
 # ABOUTME: Defines specific error types with user-friendly messages and debugging details
 # SPDX-License-Identifier: MIT
 
-from typing import Any, Dict, Optional
+from typing import Any
 
 
 class PaperDLError(Exception):
@@ -12,7 +12,7 @@ class PaperDLError(Exception):
     and debugging details.
     """
 
-    def __init__(self, message: str, details: Optional[Dict[str, Any]] = None):
+    def __init__(self, message: str, details: dict[str, Any] | None = None):
         super().__init__(message)
         self.message = message
         self.details = details or {}
@@ -36,9 +36,9 @@ class HTTPError(NetworkError):
     def __init__(
         self,
         message: str,
-        status_code: Optional[int] = None,
-        url: Optional[str] = None,
-        details: Optional[Dict[str, Any]] = None,
+        status_code: int | None = None,
+        url: str | None = None,
+        details: dict[str, Any] | None = None,
     ):
         details = details or {}
         if status_code is not None:
@@ -70,8 +70,8 @@ class FileSystemError(PaperDLError):
     def __init__(
         self,
         message: str,
-        path: Optional[str] = None,
-        details: Optional[Dict[str, Any]] = None,
+        path: str | None = None,
+        details: dict[str, Any] | None = None,
     ):
         details = details or {}
         if path is not None:
@@ -92,9 +92,9 @@ class ValidationError(PaperDLError):
     def __init__(
         self,
         message: str,
-        field: Optional[str] = None,
-        value: Optional[Any] = None,
-        details: Optional[Dict[str, Any]] = None,
+        field: str | None = None,
+        value: Any | None = None,
+        details: dict[str, Any] | None = None,
     ):
         details = details or {}
         if field is not None:

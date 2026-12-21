@@ -9,18 +9,17 @@ system to avoid circular import dependencies.
 """
 
 from dataclasses import dataclass
-from typing import List, Optional
 
 
 @dataclass
 class PaperMetadata:
     """Structured metadata for academic papers."""
 
-    title: Optional[str] = None
-    authors: Optional[List[str]] = None
-    doi: Optional[str] = None
-    arxiv_id: Optional[str] = None
-    year: Optional[int] = None
+    title: str | None = None
+    authors: list[str] | None = None
+    doi: str | None = None
+    arxiv_id: str | None = None
+    year: int | None = None
 
     def __post_init__(self) -> None:
         """Initialize authors list if None."""

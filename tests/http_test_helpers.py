@@ -2,7 +2,6 @@
 # ABOUTME: Provides helper functions for setting up HTTP server responses and scenarios
 # SPDX-License-Identifier: MIT
 
-from typing import Dict, Optional, Union
 
 from pytest_httpserver import HTTPServer
 from werkzeug import Request, Response
@@ -14,8 +13,8 @@ def setup_pdf_response(
     pdf_content: bytes,
     *,
     content_type: str = "application/pdf",
-    filename: Optional[str] = None,
-    extra_headers: Optional[Dict[str, str]] = None,
+    filename: str | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> str:
     """Set up server to respond with PDF content at endpoint.
 
@@ -128,7 +127,7 @@ def setup_large_file_response(
 def setup_slow_response(
     server: HTTPServer,
     endpoint: str,
-    content: Union[str, bytes],
+    content: str | bytes,
     delay_seconds: float,
     *,
     content_type: str = "application/pdf",
