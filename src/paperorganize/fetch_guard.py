@@ -102,6 +102,14 @@ class _Attempt:
             with contextlib.suppress(OSError):
                 sock.shutdown(socket.SHUT_RDWR)
 
+    def hang_up(self) -> None:
+        """End every connection made so far; an open handle would keep it alive."""
+        for sock in self.sockets:
+            with contextlib.suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+            sock.close()
+        self.sockets.clear()
+
 
 class FetchGuard:
     """Fetches PDFs only from allowed sources, only over the public internet."""
@@ -147,6 +155,7 @@ class FetchGuard:
             raise
         finally:
             watchdog.cancel()
+            attempt.hang_up()
         self._log(attempt, "ok")
         return result
 
@@ -165,6 +174,7 @@ class FetchGuard:
                     # Close without reading: a redirect's body is never wanted
                     # and may be endless.
                     response.close()
+                    attempt.hang_up()
                     if not location:
                         raise FetchRefusedError(
                             f"redirect from {current} has no Location"
@@ -221,6 +231,9 @@ class FetchGuard:
             try:
                 peer = str(sock.getpeername()[0])
                 check(peer)
+                # A duplicate, because TLS takes the descriptor away from the
+                # socket it wraps; shutting either one ends the connection.
+                handle = sock.dup()
             except BaseException:
                 sock.close()
                 raise
@@ -228,7 +241,7 @@ class FetchGuard:
             # Record first, then look: expire() sets the flag before it walks
             # the list, so a socket opened as time runs out is caught by one
             # side or the other.
-            attempt.sockets.append(sock)
+            attempt.sockets.append(handle)
             if attempt.expired.is_set():
                 sock.close()
                 raise FetchRefusedError(too_slow)

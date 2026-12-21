@@ -2,13 +2,20 @@
 # ABOUTME: Covers allow-listed redirects, private addresses, DNS rebinding, size and content checks
 # SPDX-License-Identifier: MIT
 
+import datetime
+import ipaddress
 import socket
+import ssl
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 from pytest_httpserver import HTTPServer
 from werkzeug import Response
 
@@ -45,6 +52,45 @@ def incoming(tmp_path: Path) -> Path:
     directory = tmp_path / "incoming"
     directory.mkdir()
     return directory
+
+
+@pytest.fixture
+def https_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[HTTPServer]:
+    """A TLS server on localhost whose throwaway certificate the guard trusts."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    now = datetime.datetime.now(tz=datetime.timezone.utc)
+    loopback = x509.IPAddress(ipaddress.ip_address("127.0.0.1"))
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.DNSName("localhost"), loopback]),
+            critical=False,
+        )
+        .sign(key, hashes.SHA256())
+    )
+    pem = tmp_path / "localhost.pem"
+    pem.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        + certificate.public_bytes(serialization.Encoding.PEM)
+    )
+    monkeypatch.setenv("SSL_CERT_FILE", str(pem))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(pem)
+    with HTTPServer(host="localhost", port=0, ssl_context=context) as server:
+        yield server
 
 
 class TestPublicAddress:
@@ -294,6 +340,41 @@ class TestContent:
         with pytest.raises(FetchRefusedError, match="longer than"):
             local_guard(httpserver, total_seconds=1.0).fetch(
                 local_url(httpserver, "/slow.pdf"), incoming / "paper.part"
+            )
+        assert time.monotonic() - started < 4
+        assert list(incoming.iterdir()) == []
+
+    def test_https_download_succeeds(
+        self, https_server: HTTPServer, incoming: Path
+    ) -> None:
+        https_server.expect_request("/paper.pdf").respond_with_data(PDF_BYTES)
+
+        result = local_guard(https_server).fetch(
+            f"https://localhost:{https_server.port}/paper.pdf", incoming / "paper.part"
+        )
+
+        assert result.path.read_bytes() == PDF_BYTES
+
+    def test_trickling_https_body_is_cut_off_at_the_deadline(
+        self, https_server: HTTPServer, incoming: Path
+    ) -> None:
+        def trickle() -> Iterator[bytes]:
+            yield b"%PDF-1.4\n"
+            for _ in range(40):
+                time.sleep(0.2)
+                yield b"x"
+
+        # TLS wraps the connection in a new socket after it is opened, so the
+        # deadline has to reach that one too.
+        https_server.expect_request("/slow.pdf").respond_with_response(
+            Response(trickle(), headers={"Content-Length": str(9 + 40)})
+        )
+        started = time.monotonic()
+
+        with pytest.raises(FetchRefusedError, match="longer than"):
+            local_guard(https_server, total_seconds=1.0).fetch(
+                f"https://localhost:{https_server.port}/slow.pdf",
+                incoming / "paper.part",
             )
         assert time.monotonic() - started < 4
         assert list(incoming.iterdir()) == []
