@@ -12,14 +12,44 @@ Coordinates the complete extraction pipeline:
 """
 
 import logging
+import unicodedata
+from typing import Any
 
 from paperorganize.models import PaperMetadata
 
 from .api_clients import ArxivClient, CrossRefClient
-from .pattern_matchers import IdentifierMatch, find_arxiv_patterns, find_doi_patterns
+from .pattern_matchers import (
+    IdentifierMatch,
+    find_arxiv_patterns,
+    find_arxiv_stamp,
+    find_doi_patterns,
+)
 from .text_extractors import PdfPlumberExtractor, PDFTextExtractor, PyPDFExtractor
 
 logger = logging.getLogger(__name__)
+
+# How far into the text, in letters and digits, a paper's own title may start.
+# In 110 papers whose title could be found it was never past 92, so this
+# leaves about twice that for longer journal banners.
+MAX_TITLE_OFFSET = 200
+
+
+def _letters_and_digits(text: str) -> str:
+    """Text without the case, spacing, ligatures and hyphens that layout changes."""
+    normalized = unicodedata.normalize("NFKD", text).casefold()
+    return "".join(char for char in normalized if char.isalnum())
+
+
+def _opens_with_title(text: str, record: dict[str, Any]) -> bool:
+    """Whether the record's title starts near the top of the text.
+
+    An identifier in the text may belong to a cited paper; its title would
+    then appear further down, or not at all.
+    """
+    title = _letters_and_digits(record.get("title") or "")
+    if not title:
+        return False
+    return 0 <= _letters_and_digits(text).find(title) <= MAX_TITLE_OFFSET
 
 
 class EnhancedMetadataExtractor:
@@ -55,9 +85,13 @@ class EnhancedMetadataExtractor:
         doi_matches = find_doi_patterns(text)
         arxiv_matches = find_arxiv_patterns(text)
 
-        # Step 3: Validate and enrich via appropriate APIs
-        self._process_doi_matches(doi_matches, metadata)
-        self._process_arxiv_matches(arxiv_matches, metadata)
+        # Step 3: Enrich via the APIs, the most trustworthy identifier first
+        stamped_id = find_arxiv_stamp(text)
+        if stamped_id:
+            self._enrich_from_arxiv_stamp(stamped_id, metadata)
+        self._process_doi_matches(doi_matches, metadata, text)
+        if not stamped_id:
+            self._process_arxiv_matches(arxiv_matches, metadata, text)
 
         logger.debug("Enhanced extraction completed for %s", pdf_path)
 
@@ -85,63 +119,66 @@ class EnhancedMetadataExtractor:
         logger.warning("All text extractors failed for %s", pdf_path)
         return ""
 
+    def _enrich_from_arxiv_stamp(self, arxiv_id: str, metadata: PaperMetadata) -> None:
+        """Enrich from the ID arXiv stamped on the paper, which is its own.
+
+        Args:
+            arxiv_id: ID from the margin stamp
+            metadata: PaperMetadata to enrich
+        """
+        if not metadata.arxiv_id:
+            metadata.arxiv_id = arxiv_id
+        arxiv_metadata = self.arxiv_client.get_metadata(arxiv_id)
+        if arxiv_metadata:
+            self._merge_arxiv_metadata(arxiv_metadata, metadata)
+
     def _process_doi_matches(
-        self, doi_matches: list[IdentifierMatch], metadata: PaperMetadata
+        self, doi_matches: list[IdentifierMatch], metadata: PaperMetadata, text: str
     ) -> None:
-        """Process DOI matches and enrich metadata.
+        """Enrich metadata from the best DOI match if it is the paper's own.
 
         Args:
             doi_matches: List of DOI matches sorted by confidence
             metadata: PaperMetadata to enrich
+            text: The paper's text, which must open with the DOI's title
         """
         if not doi_matches:
             return
 
         # Take highest confidence match
-        best_match = doi_matches[0]
-        logger.debug(
-            "Processing DOI match: %s (confidence: %.2f)",
-            best_match.identifier,
-            best_match.confidence,
-        )
+        doi = doi_matches[0].identifier
+        crossref_metadata = self.crossref_client.get_metadata(doi)
+        if not crossref_metadata or not _opens_with_title(text, crossref_metadata):
+            logger.debug("Ignoring DOI %s: not shown to be this paper's", doi)
+            return
 
-        # Set DOI if not already present
         if not metadata.doi:
-            metadata.doi = best_match.identifier
-
-        # Enrich with CrossRef metadata (implementation in later commits)
-        crossref_metadata = self.crossref_client.get_metadata(best_match.identifier)
-        if crossref_metadata:
-            self._merge_crossref_metadata(crossref_metadata, metadata)
+            metadata.doi = doi
+        self._merge_crossref_metadata(crossref_metadata, metadata)
 
     def _process_arxiv_matches(
-        self, arxiv_matches: list[IdentifierMatch], metadata: PaperMetadata
+        self, arxiv_matches: list[IdentifierMatch], metadata: PaperMetadata, text: str
     ) -> None:
-        """Process arXiv matches and enrich metadata.
+        """Enrich metadata from the best arXiv match if it is the paper's own.
 
         Args:
             arxiv_matches: List of arXiv matches sorted by confidence
             metadata: PaperMetadata to enrich
+            text: The paper's text, which must open with the arXiv title
         """
         if not arxiv_matches:
             return
 
         # Take highest confidence match
-        best_match = arxiv_matches[0]
-        logger.debug(
-            "Processing arXiv match: %s (confidence: %.2f)",
-            best_match.identifier,
-            best_match.confidence,
-        )
+        arxiv_id = arxiv_matches[0].identifier
+        arxiv_metadata = self.arxiv_client.get_metadata(arxiv_id)
+        if not arxiv_metadata or not _opens_with_title(text, arxiv_metadata):
+            logger.debug("Ignoring arXiv ID %s: not shown to be this paper's", arxiv_id)
+            return
 
-        # Set arXiv ID if not already present
         if not metadata.arxiv_id:
-            metadata.arxiv_id = best_match.identifier
-
-        # Enrich with arXiv metadata (implementation in later commits)
-        arxiv_metadata = self.arxiv_client.get_metadata(best_match.identifier)
-        if arxiv_metadata:
-            self._merge_arxiv_metadata(arxiv_metadata, metadata)
+            metadata.arxiv_id = arxiv_id
+        self._merge_arxiv_metadata(arxiv_metadata, metadata)
 
     def _merge_crossref_metadata(
         self, crossref_data: dict, metadata: PaperMetadata

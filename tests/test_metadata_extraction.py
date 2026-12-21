@@ -4,6 +4,7 @@
 
 import tempfile
 import time
+from typing import Any, ClassVar
 from unittest.mock import MagicMock, patch
 
 from paperorganize.metadata import PaperMetadata
@@ -12,7 +13,6 @@ from paperorganize.metadata_extraction.metadata_enricher import (
     EnhancedMetadataExtractor,
 )
 from paperorganize.metadata_extraction.pattern_matchers import (
-    IdentifierMatch,
     _is_valid_arxiv_format,
     find_arxiv_patterns,
     find_doi_patterns,
@@ -497,44 +497,95 @@ class TestEnhancedMetadataExtractor:
 
             assert result == ""
 
-    def test_process_doi_matches_sets_doi(self) -> None:
-        """Test DOI processing sets metadata.doi."""
+    @staticmethod
+    def _enrich(
+        text: str,
+        metadata: PaperMetadata,
+        *,
+        arxiv: dict[str, Any] | None = None,
+        crossref: dict[str, Any] | None = None,
+    ) -> EnhancedMetadataExtractor:
+        """Run the pipeline over text, with each API knowing one record."""
         extractor = EnhancedMetadataExtractor()
+        extractor.text_extractors = [MagicMock(**{"extract_text.return_value": text})]
+        extractor.arxiv_client = MagicMock(**{"get_metadata.return_value": arxiv})
+        extractor.crossref_client = MagicMock(**{"get_metadata.return_value": crossref})
+        extractor.extract_identifiers_and_enrich("paper.pdf", metadata)
+        return extractor
+
+    CITED: ClassVar[dict[str, Any]] = {
+        "title": "Attention Is All You Need",
+        "authors": ["Ashish Vaswani"],
+        "year": 2017,
+    }
+
+    def test_cited_ids_do_not_describe_the_citing_paper(self) -> None:
+        """A record whose title is not at the top of the paper is someone else's."""
+        text = (
+            "System Card\nWe build on arXiv:1706.03762 and doi:10.1234/cited.5678.\n"
+            + "Body text. " * 30
+            + "References\nVaswani. Attention Is All You Need. arXiv:1706.03762"
+        )
+        metadata = PaperMetadata(title="System Card")
+
+        self._enrich(text, metadata, arxiv=self.CITED, crossref=self.CITED)
+
+        assert metadata == PaperMetadata(title="System Card")
+
+    def test_unstamped_paper_is_enriched_when_its_title_matches(self) -> None:
+        """Line breaks, hyphenation, ligatures and case do not hide the title."""
+        text = "JOURNAL 12\nEf\ufb01cient Atten-\ntion Is\nAll\ndoi:10.1234/own.1"
+        record = {"title": "Efficient attention is all", "authors": ["A B"]}
         metadata = PaperMetadata()
 
-        doi_match = IdentifierMatch(
-            identifier="10.1234/example", identifier_type="doi", confidence=1.0
+        self._enrich(text, metadata, crossref=record)
+
+        assert metadata.title == "Efficient attention is all"
+        assert metadata.authors == ["A B"]
+        assert metadata.doi == "10.1234/own.1"
+
+    def test_arxiv_stamp_is_the_papers_own_id(self) -> None:
+        """The margin stamp wins over ids seen earlier, and needs no title match."""
+        text = (
+            "A $O(n)$ Paper\nWe extend 2101.00001.\n"
+            "arXiv:2401.12345v2  [cs.CL]  2 Aug 2024\nBody"
         )
-
-        extractor._process_doi_matches([doi_match], metadata)
-
-        assert metadata.doi == "10.1234/example"
-
-    def test_process_arxiv_matches_sets_arxiv_id(self) -> None:
-        """Test arXiv processing sets metadata.arxiv_id."""
-        extractor = EnhancedMetadataExtractor()
+        record = {"title": "A Linear Paper", "authors": ["C D"], "year": 2024}
         metadata = PaperMetadata()
 
-        arxiv_match = IdentifierMatch(
-            identifier="2401.12345", identifier_type="arxiv", confidence=1.0
+        extractor = self._enrich(text, metadata, arxiv=record)
+
+        extractor.arxiv_client.get_metadata.assert_called_once_with(  # type: ignore[attr-defined]
+            "2401.12345v2"
+        )
+        assert metadata.title == "A Linear Paper"
+        assert metadata.authors == ["C D"]
+        assert metadata.arxiv_id == "2401.12345v2"
+
+    def test_stamped_paper_is_not_named_by_a_cited_doi(self) -> None:
+        text = (
+            "Own Paper\ndoi:10.1234/cited\narXiv:hep-th/9901001v3 [hep-th] 4 Jan 1999"
+        )
+        own = {"title": "Own Paper", "authors": ["E F"], "year": 1999}
+        metadata = PaperMetadata()
+
+        self._enrich(text, metadata, arxiv=own, crossref=self.CITED)
+
+        assert metadata == PaperMetadata(
+            "Own Paper", ["E F"], None, "hep-th/9901001v3", 1999
         )
 
-        extractor._process_arxiv_matches([arxiv_match], metadata)
-
-        assert metadata.arxiv_id == "2401.12345"
-
-    def test_process_matches_preserves_existing_identifiers(self) -> None:
-        """Test that existing identifiers are not overwritten."""
-        extractor = EnhancedMetadataExtractor()
+    def test_existing_identifiers_are_kept(self) -> None:
+        text = "Own Paper\ndoi:10.1234/new\narXiv:2401.99999v1 [cs.CL] 2 Aug 2024"
         metadata = PaperMetadata(doi="existing.doi", arxiv_id="existing.arxiv")
 
-        doi_match = IdentifierMatch("10.1234/new", "doi", 1.0)
-        arxiv_match = IdentifierMatch("2401.99999", "arxiv", 1.0)
+        self._enrich(
+            text,
+            metadata,
+            arxiv={"title": "Own Paper"},
+            crossref={"title": "Own Paper"},
+        )
 
-        extractor._process_doi_matches([doi_match], metadata)
-        extractor._process_arxiv_matches([arxiv_match], metadata)
-
-        # Should preserve existing values
         assert metadata.doi == "existing.doi"
         assert metadata.arxiv_id == "existing.arxiv"
 

@@ -52,6 +52,20 @@ ARXIV_PATTERNS = [
     (r"https?://arxiv\.org/(?:abs|pdf)/([a-z-]+(?:\.[A-Z]{2})?/\d{7})", 0.75),
 ]
 
+# The line arXiv prints in the margin of page one, such as
+# "arXiv:1706.03762v7 [cs.CL] 2 Aug 2023". Citations carry no such date, and
+# old papers have no [category].
+ARXIV_STAMP = re.compile(
+    r"arXiv:\s*(\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[A-Z]{2})?/\d{7}(?:v\d+)?)"
+    r"\s*(?:\[[\w.-]+\]\s*)?\d{1,2}\s+[A-Z][a-z]{2}\s+\d{4}"
+)
+
+
+def find_arxiv_stamp(text: str) -> str | None:
+    """Return the paper's own arXiv ID from its margin stamp, if it has one."""
+    match = ARXIV_STAMP.search(text)
+    return match.group(1) if match else None
+
 
 def find_doi_patterns(text: str) -> list[IdentifierMatch]:
     """Find DOI patterns in text with confidence scoring.
