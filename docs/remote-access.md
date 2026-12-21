@@ -50,35 +50,34 @@ It listens on `127.0.0.1:8791` at `/mcp`.
 
 ## Publish
 
-Publishing puts the server on the public internet. To keep port 443 for another server, use port 8443:
-
-    tailscale funnel --bg --https=8443 8791
-
-The connector URL is then `https://<host>:8443/mcp`.
-
-If claude.ai will not take a URL with a port, mount the server under a path on 443 instead:
+Publishing puts the server on the public internet. Mount it under a path on port 443, which can sit beside other servers there:
 
     tailscale funnel --bg --set-path=/papers 8791
 
-The connector URL is then `https://<host>/papers/mcp`. This depends on Funnel removing `/papers` before forwarding, which is untested here. A request with the valid token that gets 404 means the prefix reached the server; go back to port 8443.
+The connector URL is then `https://<host>/papers/mcp`. Funnel removes `/papers` before forwarding, so the server still sees `/mcp`. Use port 443: claude.ai did not connect to the same server on port 8443.
 
-Check from any machine that requests without the token are refused. Each line should print `401`:
+The checks below must go through Funnel's public address. On a machine in your tailnet, `<host>` resolves to the tailnet address and skips Funnel, so look the public one up and pin it:
 
-    url='https://<host>:8443/mcp'
-    curl -s -o /dev/null -w '%{http_code}\n' -X POST "$url"
-    curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Authorization: Bearer wrong' "$url"
-    curl -s -o /dev/null -w '%{http_code}\n' -X POST "$url?token=$(sed -n 's/^PAPER_MCP_REMOTE_TOKEN=//p' ~/.config/paper-organize/remote.env)"
-    curl -s -o /dev/null -w '%{http_code}\n' "${url%/mcp}/.well-known/oauth-protected-resource"
+    host='<host>'
+    url="https://$host/papers/mcp"
+    ip=$(dig +short "$host" @1.1.1.1 | tail -n 1)
+    check() { curl -s -o /dev/null -w '%{http_code}\n' --resolve "$host:443:$ip" "$@"; }
+
+Check that requests without the token are refused. Each line should print `401`:
+
+    check -X POST "$url"
+    check -X POST -H 'Authorization: Bearer wrong' "$url"
+    check -X POST "$url?token=$(sed -n 's/^PAPER_MCP_REMOTE_TOKEN=//p' ~/.config/paper-organize/remote.env)"
+    check "${url%/mcp}/.well-known/oauth-protected-resource"
 
 The token-in-query line puts the real token on that one command line, to prove the server ignores it there.
 
-Then check that the client range cannot be forged. The server reads the client address from the rightmost `X-Forwarded-For` entry, which is safe only if Funnel adds or replaces that entry itself; this is untested here. From a machine outside `160.79.104.0/21`, send the real token with a forged header:
+Then check that the client range cannot be forged. The server reads the client address from the rightmost `X-Forwarded-For` entry, which is safe only if Funnel adds or replaces that entry itself. Send a forged one with a wrong token, and see which address the server logged:
 
-    curl -s -o /dev/null -w '%{http_code}\n' -X POST \
-      -H "Authorization: Bearer $(sed -n 's/^PAPER_MCP_REMOTE_TOKEN=//p' ~/.config/paper-organize/remote.env)" \
-      -H 'X-Forwarded-For: 160.79.104.1' "$url"
+    check -X POST -H 'Authorization: Bearer wrong' -H 'X-Forwarded-For: 160.79.104.1' "$url"
+    journalctl --user -u paper-organize-mcp -n 1
 
-It should print `403`. Any other code means Funnel passed the forged entry through, and only the token protects the server.
+The `wrong token from` line should show this machine's own public address. If it shows `160.79.104.1`, Funnel passed the forged entry through, and only the token protects the server. If it shows a `100.` tailnet address, the request skipped Funnel.
 
 ## Connect
 
