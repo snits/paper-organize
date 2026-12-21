@@ -17,6 +17,8 @@ SOURCE_KINDS: tuple[SourceKind, ...] = ("arxiv", "generic")
 # New-style ids (2401.12345) and old-style archive/number ids (hep-th/9901001,
 # math.GT/0309136), each with an optional version suffix.
 _ARXIV_ID = r"(?:\d{4}\.\d{4,5}|[a-z][a-z\-]*(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?"
+# arXiv opened in 1991, so two-digit years from 91 up are the 1990s.
+ARXIV_FIRST_YEAR = 1991
 _ARXIV_PATH = re.compile(rf"^/(?:abs|pdf)/({_ARXIV_ID})(?:\.pdf)?/?$")
 
 
@@ -73,6 +75,12 @@ def _parse_source(entry: object, path: Path) -> Source:
     if author is not None and not isinstance(author, str):
         raise ValueError(f"{path}: source {host!r} author must be a string")
     return Source(host.strip().lower(), cast("SourceKind", kind), author)
+
+
+def arxiv_id_year(arxiv_id: str) -> int:
+    """The year an arXiv id was given out: both id styles number papers by YYMM."""
+    two_digits = int(arxiv_id.rsplit("/", 1)[-1][:2])
+    return two_digits + (1900 if two_digits >= ARXIV_FIRST_YEAR % 100 else 2000)
 
 
 def arxiv_id_from_url(url: str) -> str | None:

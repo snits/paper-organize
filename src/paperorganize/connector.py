@@ -24,7 +24,7 @@ from .paper_shelf import (
     page_summary,
     read_pages,
 )
-from .sources import AllowedSources, Source, arxiv_id_from_url
+from .sources import AllowedSources, Source, arxiv_id_from_url, arxiv_id_year
 
 logger = logging.getLogger(__name__)
 
@@ -209,12 +209,14 @@ class PaperConnector:
                 return PaperMetadata(
                     title=found["title"],
                     authors=list(found.get("authors") or []),
-                    year=found.get("year"),
+                    year=found.get("year") or arxiv_id_year(arxiv_id),
                     arxiv_id=arxiv_id,
                 )
         metadata = self._pdf_metadata(fetched.path)
         if arxiv_id is not None:
             metadata.arxiv_id = arxiv_id
+            # Not the PDF's date: arXiv may have built the file years later.
+            metadata.year = arxiv_id_year(arxiv_id)
         if name and arxiv_id is None:
             metadata.title = name
         if not metadata.authors and source.author:

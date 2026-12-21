@@ -7,7 +7,12 @@ from pathlib import Path
 import pytest
 
 from paperorganize.exceptions import FetchRefusedError
-from paperorganize.sources import AllowedSources, Source, arxiv_id_from_url
+from paperorganize.sources import (
+    AllowedSources,
+    Source,
+    arxiv_id_from_url,
+    arxiv_id_year,
+)
 
 EXAMPLE_TOML = """
 [[source]]
@@ -111,3 +116,19 @@ class TestArxivIdFromUrl:
     )
     def test_rejects_urls_without_an_id(self, url: str) -> None:
         assert arxiv_id_from_url(url) is None
+
+
+class TestArxivIdYear:
+    @pytest.mark.parametrize(
+        ("arxiv_id", "year"),
+        [
+            ("2506.06040", 2025),
+            ("1706.03762v7", 2017),
+            ("0704.0001", 2007),
+            ("hep-th/9108001", 1991),
+            ("math.GT/0309136", 2003),
+            ("cs/0001001v2", 2000),
+        ],
+    )
+    def test_reads_the_year_from_the_id(self, arxiv_id: str, year: int) -> None:
+        assert arxiv_id_year(arxiv_id) == year

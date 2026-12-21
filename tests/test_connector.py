@@ -213,7 +213,8 @@ class TestArxivNaming:
             "https://arxiv.org/abs/2401.12345"
         )
 
-        assert result["name"] == "Hopper_2026_Offline_Title.pdf"
+        assert result["name"] == "Hopper_2024_Offline_Title.pdf"
+        assert result["year"] == 2024
         assert result["arxiv_id"] == "2401.12345"
 
 
